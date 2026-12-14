@@ -38,7 +38,7 @@ function ordinal(n: number): string {
   return `${n}${suffix}`;
 }
 
-export function displayTerm(term: DomainTerm): string {
+export function displayTerm(term: Pick<DomainTerm, 'key' | 'rateBps' | 'amount' | 'dateValue' | 'intValue' | 'textValue'>): string {
   if (term.rateBps !== null) return formatRate(term.rateBps);
   if (term.amount !== null) return formatMoney(term.amount);
   if (term.dateValue !== null) return formatLongDate(term.dateValue);

@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 const DEMO_PORT = 5181;
 const EMPTY_PORT = 5182;
 const E2E_PORT = 5183;
+const JSON_IMPORT_PORT = 5184;
 const serverEnv = (port: number, seed: 'demo' | 'empty') => ({
   API_PORT: String(port),
   FINANCE_DB_PATH: ':memory:',
@@ -47,7 +48,15 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 120_000,
     },
+    {
+      // JSON files can't be imported over demo data, so that flow gets its own empty server.
+      command: 'npx tsx src/server/main.ts --serve-static',
+      url: `http://127.0.0.1:${JSON_IMPORT_PORT}/api/meta`,
+      env: serverEnv(JSON_IMPORT_PORT, 'empty'),
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
   ],
 });
 
-export const PORTS = { demo: DEMO_PORT, empty: EMPTY_PORT };
+export const PORTS = { demo: DEMO_PORT, empty: EMPTY_PORT, jsonImport: JSON_IMPORT_PORT };

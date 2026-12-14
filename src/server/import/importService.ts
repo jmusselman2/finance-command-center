@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import type { CalendarDate } from '@shared/dates/calendar';
+import { formatLongDate, type CalendarDate } from '@shared/dates/calendar';
 import type { CsvMapping, ImportBatch, ImportMapping, ImportPreview, ImportPreviewRequest } from '@shared/schemas/api';
 import { zCsvMapping } from '@shared/schemas/api';
 import type { Db } from '../db/client';
@@ -130,30 +130,67 @@ export function commitImport(db: Db, request: ImportPreviewRequest, today: Calen
   return { batchId, added: fresh.length, duplicates: preview.duplicateCount };
 }
 
-export function undoImport(db: Db, batchId: string, nowIso: string): number {
-  const rows = db.select().from(t.transactions).where(eq(t.transactions.importBatchId, batchId)).all();
-  db.transaction((tx) => {
-    for (const row of rows) {
-      tx.delete(t.transactions).where(eq(t.transactions.parentId, row.id)).run();
-      if (row.transferMatchId) {
-        tx.update(t.transactions).set({ transferMatchId: null }).where(eq(t.transactions.transferMatchId, row.transferMatchId)).run();
-        tx.delete(t.transferMatches).where(eq(t.transferMatches.id, row.transferMatchId)).run();
-      }
-      tx.delete(t.transactions).where(eq(t.transactions.id, row.id)).run();
-    }
-    tx.update(t.importBatches).set({ status: 'undone', undoneAt: nowIso }).where(eq(t.importBatches.id, batchId)).run();
-  });
+/** Removes a batch's transactions, their split parts, and any transfer match they were part of. */
+export function removeBatch(tx: Db, batchId: string, nowIso: string): number {
+  const rows = tx.select().from(t.transactions).where(eq(t.transactions.importBatchId, batchId)).all();
+  for (const row of rows) {
+    tx.delete(t.transactions).where(eq(t.transactions.parentId, row.id)).run();
+    if (row.transferMatchId) removeTransferMatch(tx, row.transferMatchId);
+    tx.delete(t.transactions).where(eq(t.transactions.id, row.id)).run();
+  }
+  tx.update(t.importBatches).set({ status: 'undone', undoneAt: nowIso }).where(eq(t.importBatches.id, batchId)).run();
   return rows.length;
+}
+
+export function removeTransferMatch(tx: Db, matchId: string): void {
+  tx.update(t.transactions).set({ transferMatchId: null }).where(eq(t.transactions.transferMatchId, matchId)).run();
+  tx.delete(t.transferMatches).where(eq(t.transferMatches.id, matchId)).run();
+}
+
+export function undoImport(db: Db, batchId: string, nowIso: string): number {
+  const batch = db.select().from(t.importBatches).where(eq(t.importBatches.id, batchId)).get();
+  if (batch?.snapshotImportId) throw new Error('This is one part of a JSON file, which can only be undone as a whole.');
+  return db.transaction((tx) => removeBatch(tx, batchId, nowIso));
+}
+
+/** The only dashboard file that can be undone: later ones were compared against what earlier ones wrote. */
+export function newestSnapshotImport(db: Db): typeof t.snapshotImports.$inferSelect | null {
+  return (
+    db
+      .select()
+      .from(t.snapshotImports)
+      .all()
+      .filter((s) => s.status === 'committed')
+      .reduce<typeof t.snapshotImports.$inferSelect | null>((newest, s) => (newest === null || s.createdAt > newest.createdAt ? s : newest), null)
+  );
 }
 
 export function listBatches(db: Db): ImportBatch[] {
   const accounts = new Map(db.select().from(t.accounts).all().map((a) => [a.id, a]));
-  return db
+  const batches = db.select().from(t.importBatches).all();
+  const total = (rows: typeof batches, key: 'rowCount' | 'duplicateCount') => rows.reduce((sum, b) => sum + b[key], 0);
+  const newest = newestSnapshotImport(db);
+  const files = db
     .select()
-    .from(t.importBatches)
+    .from(t.snapshotImports)
     .all()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .map((b) => {
+    .map((s): ImportBatch => {
+      const own = batches.filter((b) => b.snapshotImportId === s.id);
+      return {
+        id: s.id,
+        createdAt: s.createdAt,
+        fileName: s.fileName,
+        format: 'json',
+        accountLabel: `Snapshot from ${formatLongDate(s.snapshotDate)} · ${s.accountCount} account${s.accountCount === 1 ? '' : 's'}`,
+        rowCount: total(own, 'rowCount'),
+        duplicateCount: total(own, 'duplicateCount'),
+        status: s.status,
+        canUndo: s.id === newest?.id,
+      };
+    });
+  const single = batches
+    .filter((b) => b.snapshotImportId === null)
+    .map((b): ImportBatch => {
       const account = accounts.get(b.accountId);
       return {
         id: b.id,
@@ -164,8 +201,10 @@ export function listBatches(db: Db): ImportBatch[] {
         rowCount: b.rowCount,
         duplicateCount: b.duplicateCount,
         status: b.status,
+        canUndo: b.status === 'committed',
       };
     });
+  return [...files, ...single].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
 }
 
 export function listMappings(db: Db): ImportMapping[] {

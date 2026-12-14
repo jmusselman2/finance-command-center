@@ -24,10 +24,13 @@ import {
   zPayoffResponse,
   zRecurringResponse,
   zSavedView,
+  zSnapshotCommitResult,
+  zSnapshotPreview,
   zSyncResult,
   zTransactionsResponse,
   zWeeklyReview,
   type PayoffRequest,
+  type SnapshotRequest,
   type TransactionFilters,
 } from '@shared/schemas/api';
 
@@ -96,6 +99,8 @@ export const api = {
   settings: () => request('/api/settings', zAppSettings),
   household: () => request('/api/household', z.object({ config: z.unknown(), source: z.string() })),
   importPreview: (body: unknown) => request('/api/import/preview', zImportPreview, { method: 'POST', body: JSON.stringify(body) }),
+  snapshotPreview: (body: SnapshotRequest) => request('/api/import/snapshot/preview', zSnapshotPreview, { method: 'POST', body: JSON.stringify(body) }),
+  snapshotCommit: (body: SnapshotRequest) => request('/api/import/snapshot/commit', zSnapshotCommitResult, { method: 'POST', body: JSON.stringify(body) }),
   importBatches: () => request('/api/import/batches', z.array(zImportBatch)),
   importMappings: () => request('/api/import/mappings', z.array(zImportMapping)),
   sync: () => request('/api/sync', zSyncResult, { method: 'POST' }),

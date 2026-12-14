@@ -201,11 +201,27 @@ export const transferMatches = sqliteTable('transfer_matches', {
   createdAt: text('created_at').notNull(),
 });
 
-export const importBatches = sqliteTable('import_batches', {
+/** One ChatGPT dashboard file. Its transactions are import batches that point back here. */
+export const snapshotImports = sqliteTable('snapshot_imports', {
   id: text('id').primaryKey(),
   createdAt: text('created_at').notNull(),
   fileName: text('file_name').notNull(),
-  format: text('format', { enum: ['csv', 'ofx'] }).notNull(),
+  snapshotDate: text('snapshot_date').$type<CalendarDate>().notNull(),
+  accountCount: integer('account_count').notNull(),
+  status: text('status', { enum: ['committed', 'undone'] }).notNull(),
+  undoneAt: text('undone_at'),
+  /** What the file said, so the next import can tell a new value from a repeated one. */
+  seenJson: text('seen_json').notNull(),
+  /** Everything the import replaced, for undo. */
+  undoJson: text('undo_json').notNull(),
+});
+
+export const importBatches = sqliteTable('import_batches', {
+  id: text('id').primaryKey(),
+  snapshotImportId: text('snapshot_import_id').references(() => snapshotImports.id),
+  createdAt: text('created_at').notNull(),
+  fileName: text('file_name').notNull(),
+  format: text('format', { enum: ['csv', 'ofx', 'json'] }).notNull(),
   accountId: text('account_id')
     .notNull()
     .references(() => accounts.id),
@@ -233,6 +249,8 @@ export const transactions = sqliteTable(
     categoryId: text('category_id').references(() => categories.id),
     categorySource: text('category_source', { enum: ['provider', 'rule', 'user', 'system', 'import'] }),
     providerCategory: text('provider_category'),
+    /** The category the last JSON file gave. Cleared when the user picks one, so a file never overrides them. */
+    fileCategoryId: text('file_category_id'),
     parentId: text('parent_id'),
     isSplitParent: bool('is_split_parent').notNull().default(false),
     transferMatchId: text('transfer_match_id').references(() => transferMatches.id),

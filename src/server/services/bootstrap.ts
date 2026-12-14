@@ -39,7 +39,8 @@ export function ensureInitialized(db: Db, options: { today: CalendarDate; nowIso
 export function hasRealData(db: Db): boolean {
   const plaid = db.select().from(t.institutions).where(eq(t.institutions.provider, 'plaid')).all().length;
   const imported = db.select({ id: t.importBatches.id }).from(t.importBatches).all().length;
-  return plaid > 0 || imported > 0;
+  const snapshots = db.select({ id: t.snapshotImports.id }).from(t.snapshotImports).all().length;
+  return plaid > 0 || imported > 0 || snapshots > 0;
 }
 
 /** Remove every demo row, then set up the real household config (manual accounts, terms, goals). */

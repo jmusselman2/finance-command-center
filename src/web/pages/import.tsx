@@ -14,6 +14,7 @@ import { Field, Input } from '../components/ui/input';
 import { Select } from '../components/ui/select';
 import { api, send, useAction, useApi } from '../lib/api';
 import { useToast } from '../lib/toast';
+import { SnapshotImportCard } from './import-snapshot';
 
 function headersOf(text: string): string[] {
   const firstLine = text.replace(/^\uFEFF/u, '').split(/\r?\n/u)[0] ?? '';
@@ -36,6 +37,7 @@ function headersOf(text: string): string[] {
   return result.filter((h) => h !== '');
 }
 
+const isJson = (name: string, text: string) => /\.json$/iu.test(name) || /^\uFEFF?\s*\{/u.test(text);
 const isOfx = (name: string, text: string) => /\.(ofx|qfx)$/iu.test(name) || /<OFX>/iu.test(text);
 
 function guess(headers: readonly string[], patterns: readonly RegExp[]): string | null {
@@ -51,13 +53,14 @@ export function ImportPage() {
   const accounts = useApi(['accounts'], api.accounts);
   const batches = useApi(['import-batches'], api.importBatches);
   const mappings = useApi(['import-mappings'], api.importMappings);
-  const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+  const [file, setFile] = useState<{ id: number; name: string; text: string } | null>(null);
   const [accountId, setAccountId] = useState<string | undefined>(undefined);
   const [mapping, setMapping] = useState<CsvMapping | null>(null);
   const [mappingName, setMappingName] = useState('');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const headers = useMemo(() => (file && !isOfx(file.name, file.text) ? headersOf(file.text) : []), [file]);
+  const jsonFile = file && isJson(file.name, file.text) ? file : null;
+  const headers = useMemo(() => (file && !isJson(file.name, file.text) && !isOfx(file.name, file.text) ? headersOf(file.text) : []), [file]);
   const accountOptions = (accounts.data?.institutions ?? []).flatMap((i) => i.accounts).map((a) => ({ value: a.id, label: `${a.institutionName} ${a.name}${a.mask ? ` ••${a.mask}` : ''}` }));
 
   const onFile = async (selected: File | undefined) => {
@@ -69,8 +72,9 @@ export function ImportPage() {
       return;
     }
     const text = await selected.text();
-    setFile({ name: selected.name, text });
-    if (!isOfx(selected.name, text)) {
+    setFile({ id: Date.now(), name: selected.name, text });
+    if (isJson(selected.name, text)) setMapping(null);
+    else if (!isOfx(selected.name, text)) {
       const h = headersOf(text);
       setMapping({
         dateColumn: guess(h, [/^date$/iu, /posted/iu, /date/iu]) ?? h[0] ?? '',
@@ -104,7 +108,7 @@ export function ImportPage() {
     },
     onError: (e) => notify('error', e.message),
   });
-  const undo = useAction((id: string) => send(`/api/import/batches/${id}/undo`, 'POST'), { onSuccess: () => notify('success', 'Import undone.') });
+  const undo = useAction((id: string) => send(`/api/import/batches/${id}/undo`, 'POST'), { onSuccess: () => notify('success', 'Import undone.'), onError: (e) => notify('error', e.message) });
   const saveMapping = useAction(() => send('/api/import/mappings', 'POST', { name: mappingName, mapping }), { onSuccess: () => notify('success', 'Mapping saved.'), onError: (e) => notify('error', e.message) });
   const columnOptions = headers.map((h) => ({ value: h, label: h }));
   const optionalColumns = [{ value: '__none', label: 'None' }, ...columnOptions];
@@ -112,17 +116,21 @@ export function ImportPage() {
 
   return (
     <>
-      <PageHeader title="Import" description="CSV with a saved column mapping, or OFX/QFX. Previewed before anything is saved; re-importing the same file adds nothing." />
+      <PageHeader title="Import" description="A ChatGPT dashboard JSON file, CSV with a saved column mapping, or OFX/QFX. Previewed before anything is saved; re-importing the same file adds nothing." />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <Card className="lg:col-span-5">
-          <CardHeader title="1 · File and account" />
+          <CardHeader title={jsonFile ? '1 · File' : '1 · File and account'} />
           <CardBody className="flex flex-col gap-4">
-            <Field label="File" htmlFor="import-file" hint={file ? `${file.name} · ${isOfx(file.name, file.text) ? 'OFX/QFX' : 'CSV'}` : '.csv, .ofx or .qfx up to 10 MB'}>
-              <Input id="import-file" type="file" accept=".csv,.ofx,.qfx,text/csv" onChange={(e) => void onFile(e.target.files?.[0])} className="h-auto py-2" />
+            <Field label="File" htmlFor="import-file" hint={file ? `${file.name} · ${jsonFile ? 'JSON' : isOfx(file.name, file.text) ? 'OFX/QFX' : 'CSV'}` : '.json, .csv, .ofx or .qfx up to 10 MB'}>
+              <Input id="import-file" type="file" accept=".json,.csv,.ofx,.qfx,text/csv,application/json" onChange={(e) => void onFile(e.target.files?.[0])} className="h-auto py-2" />
             </Field>
-            <Field label="Into account" htmlFor="import-account">
-              <Select id="import-account" value={accountId} onValueChange={setAccountId} options={accountOptions} placeholder="Choose an account" />
-            </Field>
+            {jsonFile ? (
+              <p className="text-body text-fg-2">This file covers several accounts. They’re matched by their last 4 digits.</p>
+            ) : (
+              <Field label="Into account" htmlFor="import-account">
+                <Select id="import-account" value={accountId} onValueChange={setAccountId} options={accountOptions} placeholder="Choose an account" />
+              </Field>
+            )}
             {file && !isOfx(file.name, file.text) && mapping ? (
               <div className="flex flex-col gap-4 border-t border-border pt-4">
                 <p className="text-body font-semibold text-fg">2 · Column mapping</p>
@@ -168,15 +176,18 @@ export function ImportPage() {
                 </div>
               </div>
             ) : null}
-            <div className="flex justify-end">
-              <Button variant="primary" disabled={!ready} onClick={() => void runPreview()}>
-                <FileUp aria-hidden />
-                Preview
-              </Button>
-            </div>
+            {jsonFile ? null : (
+              <div className="flex justify-end">
+                <Button variant="primary" disabled={!ready} onClick={() => void runPreview()}>
+                  <FileUp aria-hidden />
+                  Preview
+                </Button>
+              </div>
+            )}
           </CardBody>
         </Card>
-        <Card className="lg:col-span-7">
+        {jsonFile ? <SnapshotImportCard key={jsonFile.id} file={jsonFile} onImported={() => setFile(null)} className="lg:col-span-7" /> : null}
+        <Card className={jsonFile ? 'hidden' : 'lg:col-span-7'}>
           <CardHeader
             title="3 · Preview"
             description={preview ? `${preview.newCount} new · ${preview.duplicateCount} duplicate${preview.duplicateCount === 1 ? '' : 's'} (skipped)${preview.errors.length > 0 ? ` · ${preview.errors.length} row error(s)` : ''}` : 'Nothing is saved until you import.'}
@@ -253,10 +264,22 @@ export function ImportPage() {
                     </div>
                     {b.status === 'undone' ? (
                       <Badge tone="neutral">Undone</Badge>
-                    ) : (
-                      <Button size="sm" variant="danger" onClick={() => window.confirm(`Remove the ${b.rowCount} transactions imported from ${b.fileName}?`) && undo.mutate(b.id)}>
+                    ) : b.canUndo ? (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          window.confirm(
+                            b.format === 'json'
+                              ? `Undo everything imported from ${b.fileName}? Its ${b.rowCount} transactions are removed, and balances, details, categories and holdings go back to what they were. Anything you’ve changed since stays.`
+                              : `Remove the ${b.rowCount} transactions imported from ${b.fileName}?`,
+                          ) && undo.mutate(b.id)
+                        }
+                      >
                         Undo import
                       </Button>
+                    ) : (
+                      <span className="text-caption text-fg-2">Undo the newer JSON file first</span>
                     )}
                   </li>
                 ))}

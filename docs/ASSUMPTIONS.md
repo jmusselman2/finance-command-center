@@ -112,6 +112,21 @@ Decisions made where the brief was ambiguous, with the reasoning. Grouped by are
 - Demo includes every edge case in the brief; the promo card is deliberately off pace so the tracker and attention list show something actionable.
 - Loading demo data is refused once real (linked or imported) data exists, so the two never mix.
 
+## Dashboard JSON import
+
+A ChatGPT dashboard export (`schemaVersion` 1, USD, dated today or earlier) can be imported again and again. It is refused while demo data is loaded.
+
+- **Accounts** match on last 4 digits and asset/debt side, or on institution name when there are no last 4. Accounts that are missing from the app, ambiguous, bank-linked, merged, retired or marked inactive in the file are skipped with a reason.
+- **Balances and details**: the newer date wins. On the same day, a value typed in the app wins. A null in the file changes nothing. A conflict the app is already showing is left for the user to settle.
+- **As-of dates**: the file records when a balance was retrieved, not the bank's own date, so retrieved balances are *conditional* as of the snapshot date. Balances ChatGPT maintains by hand are copied into every export, so an unchanged repeat keeps its old date instead of looking freshly confirmed.
+- **Repeats aren't news**: each import stores what the file said. A detail or hand-kept balance that only repeats the last file never replaces one changed in the app since.
+- **Transactions**: posted only, never deleted. IDs may change between exports, so anything not matched by ID is paired one-for-one on account, date and amount. If a known ID now has a different date or amount, the app keeps its copy and warns.
+- **Categories**: the file's category is applied only when the file changed its answer and the category wasn't changed in the app. `file_category_id` on a transaction is the category the last file gave. Choosing a category in the app clears it, which is how the import knows to leave that transaction alone. A merchant rule, split or manual transfer match counts as the user's choice too.
+- **Holdings** are replaced per account when the file lists any. An account that now lists none keeps what it had, with a warning.
+- **Older files** (dated before the newest one imported) only add missing transactions and balance history.
+- **Undo** is newest-first, because each file is compared against what the one before it wrote. It puts a value back only if it is still the one the import wrote.
+- Recurring costs, investment trades, notes and the file's date coverage are not imported.
+
 ## UI
 
 - Theme preference lives in `localStorage` so it applies before first paint (no flash). The `theme` field in stored settings is not used.

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { PORTS } from '../playwright.config';
 import { setTheme, settle, watchConsole } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -98,4 +99,35 @@ test('import a CSV, then re-import adds nothing', async ({ page }) => {
   await choose();
   await expect(page.getByText('0 new · 2 duplicates (skipped)')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Import 0' })).toBeDisabled();
+});
+
+test('import a dashboard JSON file, see nothing new the second time, then undo it', async ({ page }) => {
+  const base = `http://127.0.0.1:${PORTS.jsonImport}`;
+  const added = await page.request.post(`${base}/api/accounts`, {
+    data: { institutionName: 'Test Bank', name: 'Everyday', mask: '4321', type: 'depository', role: 'checking', notes: '', includeInSafeToSpend: false, includeInEmergencyReserve: false },
+  });
+  expect(added.ok()).toBe(true);
+  const file = {
+    schemaVersion: 1,
+    snapshotDate: '2026-12-10',
+    accounts: [
+      { stableId: 'a', institution: 'Test Bank', accountName: 'Everyday', maskedIdentifier: '4321', category: 'checking', balance: 812.5, basis: 'Connected' },
+      { stableId: 'b', institution: 'Other Bank', accountName: 'Mystery', maskedIdentifier: '0009', category: 'checking', balance: 1, basis: 'Connected' },
+    ],
+    transactions: [{ id: 't1', accountId: 'a', date: '2026-12-09', description: 'FARMERS MARKET', amount: 23.5, pending: false, category: 'groceries', classification: 'spending' }],
+  };
+  await page.goto(`${base}/import`);
+  await settle(page, 'Import');
+  const choose = () => page.getByLabel('File').setInputFiles({ name: 'dashboard.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await choose();
+  await expect(page.getByText(/Not in the app/u)).toBeVisible();
+  await expect(page.getByText('FARMERS MARKET')).toBeVisible();
+  await page.getByRole('button', { name: 'Import file' }).click();
+  await expect(page.getByText(/1 new transaction, 1 balance updated/u)).toBeVisible();
+  await choose();
+  await expect(page.getByText(/already has everything in this file/u)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Import file' })).toBeDisabled();
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Undo import' }).click();
+  await expect(page.getByRole('button', { name: 'Import file' })).toBeEnabled();
 });

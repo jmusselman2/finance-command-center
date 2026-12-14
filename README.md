@@ -135,6 +135,14 @@ you set by hand is never overwritten by a rule.
 previewed first; duplicates are detected by a stable hash (or OFX `FITID`), so importing the same
 file twice adds nothing. Each import can be undone as a batch from the history list.
 
+It also accepts the **ChatGPT dashboard JSON export** (`schemaVersion` 1). One file updates balances,
+account details, holdings, transactions and categories for every account it matches by last 4 digits.
+
+- The newer date wins for balances and details. Values the file doesn't know change nothing.
+- A category corrected in ChatGPT updates the app, unless you changed it in the app.
+- Accounts that aren't in the app, or are linked to a bank, are listed and skipped.
+- Undo reverses the whole file, newest file first, and keeps anything you changed since.
+
 ## 7. Backup and restore
 
 - **Settings → Data → Download SQLite backup** downloads a complete copy of the database.
@@ -158,7 +166,7 @@ src/server   Hono on Node (127.0.0.1 only), better-sqlite3 + Drizzle with SQL mi
   db/          schema.ts, migrations/, repo (rows → domain types)
   sync/        SyncProvider interface, PlaidProvider (official SDK), SyncService
   services/    One module per page; loads a Ledger and calls shared/domain
-  import/      CSV / OFX parsing, dedupe, batches
+  import/      CSV / OFX / dashboard JSON parsing, dedupe, batches, undo
   seed/        Deterministic demo data (fixed RNG seed)
 src/web      React 19 + Vite + Tailwind 4, shadcn-style components on Radix UI
   styles/      Design tokens (type scale, colors for both themes, 12-hue category palette)

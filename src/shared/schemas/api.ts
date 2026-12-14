@@ -853,13 +853,67 @@ export const zImportBatch = z.object({
   id: z.string(),
   createdAt: z.string(),
   fileName: z.string(),
-  format: z.enum(['csv', 'ofx']),
+  format: z.enum(['csv', 'ofx', 'json']),
   accountLabel: z.string(),
   rowCount: z.number().int(),
   duplicateCount: z.number().int(),
   status: z.enum(['committed', 'undone']),
+  /** A dashboard file can only be undone while it is the newest one. */
+  canUndo: z.boolean(),
 });
 export type ImportBatch = z.infer<typeof zImportBatch>;
+
+/** A ChatGPT dashboard JSON file. It names its own accounts, so there is nothing to choose. */
+export const zSnapshotRequest = z.object({ fileName: z.string().min(1), content: z.string().min(1).max(10_000_000) });
+export type SnapshotRequest = z.infer<typeof zSnapshotRequest>;
+
+export const zSnapshotAccountPreview = z.object({
+  fileLabel: z.string(),
+  /** The app's account. Null when the file's account is skipped. */
+  accountLabel: z.string().nullable(),
+  skipReason: z.string().nullable(),
+  balance: z
+    .object({
+      /** refreshed = same amount, newer date. kept = the app's figure stays although the file differs. */
+      status: z.enum(['changed', 'refreshed', 'same', 'kept', 'unknown']),
+      beforeCents: zCents.nullable(),
+      beforeAsOf: zCalendarDate.nullable(),
+      afterCents: zCents.nullable(),
+      afterAsOf: zCalendarDate.nullable(),
+    })
+    .nullable(),
+  details: z.array(z.object({ label: z.string(), before: z.string().nullable(), after: z.string() })),
+  newTransactions: z.number().int(),
+  holdingsReplaced: z.boolean(),
+});
+export type SnapshotAccountPreview = z.infer<typeof zSnapshotAccountPreview>;
+
+export const zSnapshotPreview = z.object({
+  snapshotDate: zCalendarDate,
+  /** Dated before the newest file already imported, so only missing transactions and history are added. */
+  older: z.boolean(),
+  hasChanges: z.boolean(),
+  accounts: z.array(zSnapshotAccountPreview),
+  newCount: z.number().int(),
+  duplicateCount: z.number().int(),
+  pendingSkipped: z.number().int(),
+  skippedAccountTransactions: z.number().int(),
+  holdingsReplaced: z.number().int(),
+  newTransactions: z.array(z.object({ key: z.string(), date: zCalendarDate, accountLabel: z.string(), description: z.string(), amountCents: zCents, categoryId: z.string().nullable() })),
+  categoryChanges: z.array(
+    z.object({ transactionId: z.string(), date: zCalendarDate, description: z.string(), amountCents: zCents, beforeCategoryId: z.string().nullable(), afterCategoryId: z.string() }),
+  ),
+  warnings: z.array(z.string()),
+});
+export type SnapshotPreview = z.infer<typeof zSnapshotPreview>;
+
+export const zSnapshotCommitResult = z.object({
+  importId: z.string(),
+  added: z.number().int(),
+  balances: z.number().int(),
+  categories: z.number().int(),
+});
+export type SnapshotCommitResult = z.infer<typeof zSnapshotCommitResult>;
 
 export const zImportMapping = z.object({ id: z.string(), name: z.string(), mapping: zCsvMapping });
 export type ImportMapping = z.infer<typeof zImportMapping>;

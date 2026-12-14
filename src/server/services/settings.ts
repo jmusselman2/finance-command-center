@@ -41,6 +41,7 @@ export function exportJson(db: Db): Record<string, unknown> {
     recurringDecisions: db.select().from(t.recurringDecisions).all(),
     reviews: db.select().from(t.reviews).all(),
     importBatches: db.select().from(t.importBatches).all(),
+    snapshotImports: db.select().from(t.snapshotImports).all(),
     settings: db.select().from(t.settings).all(),
   };
 }

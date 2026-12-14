@@ -20,6 +20,7 @@ import {
   zCsvMapping,
   zGoalInput,
   zImportPreviewRequest,
+  zSnapshotRequest,
   zManualAccountInput,
   zMerchantRuleInput,
   zPayoffRequest,
@@ -37,6 +38,7 @@ import { openDatabase, type DatabaseHandle } from './db/client';
 import { getSetting, listInstitutions, setSetting } from './db/repo';
 import * as t from './db/schema';
 import { commitImport, listBatches, listMappings, previewImport, saveMapping, undoImport } from './import/importService';
+import { commitSnapshot, previewSnapshot, undoSnapshot } from './import/snapshotImport';
 import type { Clock } from './lib/clock';
 import { encryptSecret } from './lib/crypto';
 import { plaidConfigured, type ServerEnv } from './lib/env';
@@ -353,7 +355,13 @@ export function createApp(ctx: AppContext): Hono {
     return c.json(commitImport(db(), input, ctx.clock.today(), ctx.clock.nowIso()));
   });
   api.get('/import/batches', (c) => c.json(listBatches(db())));
-  api.post('/import/batches/:id/undo', (c) => c.json({ removed: undoImport(db(), c.req.param('id'), ctx.clock.nowIso()) }));
+  api.post('/import/batches/:id/undo', (c) => {
+    const id = c.req.param('id');
+    const isSnapshot = db().select({ id: t.snapshotImports.id }).from(t.snapshotImports).where(eq(t.snapshotImports.id, id)).get() !== undefined;
+    return c.json({ removed: isSnapshot ? undoSnapshot(db(), id, ctx.clock.today(), ctx.clock.nowIso()) : undoImport(db(), id, ctx.clock.nowIso()) });
+  });
+  api.post('/import/snapshot/preview', async (c) => c.json(previewSnapshot(db(), await readJson(c, zSnapshotRequest), ctx.clock.today())));
+  api.post('/import/snapshot/commit', async (c) => c.json(commitSnapshot(db(), await readJson(c, zSnapshotRequest), ctx.clock.today(), ctx.clock.nowIso())));
   api.get('/import/mappings', (c) => c.json(listMappings(db())));
   api.post('/import/mappings', async (c) => {
     const input = await readJson(c, z.object({ name: z.string().trim().min(1).max(40), mapping: zCsvMapping }));

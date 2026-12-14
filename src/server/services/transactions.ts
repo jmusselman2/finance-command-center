@@ -116,6 +116,7 @@ export function patchTransaction(db: Db, id: string, patch: TransactionPatch, no
     if (row.isSplitParent) throw new Error('Change the categories on the split parts instead.');
     update.categoryId = patch.categoryId;
     update.categorySource = patch.categoryId === null ? null : 'user';
+    if (patch.categoryId !== null) update.fileCategoryId = null;
   }
   if (patch.notes !== undefined) update.notes = patch.notes;
   if (patch.tags !== undefined) update.tagsJson = JSON.stringify([...new Set(patch.tags)]);
@@ -129,7 +130,7 @@ export function bulkCategorize(db: Db, ids: readonly string[], categoryId: strin
   const rows = db.select().from(t.transactions).where(inArray(t.transactions.id, [...ids])).all().filter((r) => !r.isSplitParent);
   for (const row of rows) {
     db.update(t.transactions)
-      .set({ categoryId, categorySource: categoryId === null ? null : 'user', updatedAt: nowIso })
+      .set({ categoryId, categorySource: categoryId === null ? null : 'user', ...(categoryId === null ? {} : { fileCategoryId: null }), updatedAt: nowIso })
       .where(eq(t.transactions.id, row.id))
       .run();
   }
