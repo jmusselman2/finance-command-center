@@ -1,0 +1,194 @@
+{
+  "version": 1,
+  "label": "Example household (fake data)",
+  "timezone": "America/Chicago",
+  "institutions": [
+    {
+      "name": "Lakeshore Bank",
+      "accounts": [
+        { "key": "main-checking", "name": "Everyday Checking", "mask": "4821", "type": "depository", "role": "checking", "linked": true, "includeInSafeToSpend": true, "notes": "Main checking; receives the paycheck remainder" },
+        { "key": "standby-line", "name": "Standby Line", "mask": "6610", "type": "credit", "role": "line_of_credit", "linked": true, "notes": "$400 line, usually $0" }
+      ]
+    },
+    {
+      "name": "Meridian Online",
+      "accounts": [
+        { "key": "main-savings", "name": "High-Yield Savings", "mask": "7402", "type": "depository", "role": "savings", "linked": true, "includeInSafeToSpend": true, "notes": "Receives $1,800 of each paycheck; pays rent and both loans" },
+        { "key": "second-checking", "name": "Checking", "mask": "3355", "type": "depository", "role": "checking", "linked": true },
+        { "key": "emergency-fund", "name": "Emergency Fund", "mask": "9081", "type": "depository", "role": "emergency", "linked": true, "includeInEmergencyReserve": true },
+        { "key": "personal-loan", "name": "Personal Loan", "mask": "1177", "type": "loan", "role": "installment_loan", "linked": true },
+        { "key": "roth-ira-a", "name": "Roth IRA", "mask": "6623", "type": "investment", "role": "retirement", "linked": true },
+        { "key": "brokerage-a", "name": "Self-Directed Brokerage", "mask": "2290", "type": "investment", "role": "brokerage", "linked": true }
+      ]
+    },
+    {
+      "name": "Arcadia Card",
+      "accounts": [
+        { "key": "promo-card", "name": "Arcadia Rewards", "mask": "5531", "type": "credit", "role": "credit_card", "linked": true }
+      ]
+    },
+    {
+      "name": "Quill Invest",
+      "accounts": [
+        { "key": "margin-brokerage", "name": "Individual", "mask": "8814", "type": "investment", "role": "brokerage", "linked": true, "notes": "Uses margin" },
+        { "key": "crypto", "name": "Crypto", "mask": "3070", "type": "investment", "role": "crypto", "linked": true },
+        { "key": "roth-ira-b", "name": "Roth IRA", "mask": "4416", "type": "investment", "role": "retirement", "linked": true },
+        { "key": "everyday-card", "name": "Quill Card", "mask": "7708", "type": "credit", "role": "credit_card", "linked": true, "notes": "Everyday card, paid in full monthly" }
+      ]
+    },
+    {
+      "name": "PeerPay",
+      "accounts": [
+        { "key": "peer-wallet", "name": "Personal", "mask": null, "type": "depository", "role": "cash_other", "linked": true }
+      ]
+    },
+    {
+      "name": "Summit Retirement",
+      "accounts": [
+        { "key": "401k", "name": "401(k)", "mask": "6045", "type": "investment", "role": "retirement", "linked": false, "manualBalanceCents": 1843210, "manualBalanceAsOf": "2026-10-31" }
+      ]
+    },
+    {
+      "name": "Northline Auto Finance",
+      "accounts": [
+        { "key": "auto-loan", "name": "Auto Loan", "mask": "2719", "type": "loan", "role": "installment_loan", "linked": false, "manualBalanceCents": 1287744, "manualBalanceAsOf": "2026-12-01" }
+      ]
+    },
+    {
+      "name": "Cedar Bank",
+      "accounts": [
+        { "key": "cedar-card", "name": "Cash Rewards", "mask": "9932", "type": "credit", "role": "credit_card", "linked": false, "manualBalanceCents": 0, "manualBalanceAsOf": "2026-11-20" }
+      ]
+    },
+    {
+      "name": "Harbor Bank",
+      "accounts": [
+        { "key": "harbor-card", "name": "Harbor Visa", "mask": "1488", "type": "credit", "role": "credit_card", "linked": false, "manualBalanceCents": 0, "manualBalanceAsOf": "2026-11-20" }
+      ]
+    },
+    {
+      "name": "Shopline Credit",
+      "accounts": [
+        { "key": "store-card", "name": "Store Card", "mask": "5367", "type": "credit", "role": "credit_card", "linked": false, "manualBalanceCents": null, "unknownReason": "Balance not checked yet. Sign in to the issuer or link the account." }
+      ]
+    }
+  ],
+  "income": {
+    "paycheck": {
+      "cadenceDays": 14,
+      "netCents": 247432,
+      "fixedSplits": [{ "accountKey": "main-savings", "amountCents": 180000 }],
+      "remainderAccountKey": "main-checking",
+      "payrollPattern": "PAYROLL|DIR DEP|DIRECT DEP",
+      "employerName": "Bluestem Analytics"
+    },
+    "irregular": [{ "name": "Annual payroll deposit", "month": 12, "expectedCents": 361520, "year": 2026 }],
+    "interest": [{ "accountKey": "main-savings", "cadence": "monthly", "variable": true }]
+  },
+  "debts": [
+    {
+      "accountKey": "promo-card",
+      "terms": [
+        { "key": "due_day", "int": 3, "confidence": "verified", "evidence": "Statement" },
+        { "key": "minimum_payment", "amountCents": 9500, "source": "plaid", "confidence": "verified" }
+      ],
+      "promo": {
+        "kind": "balance_transfer",
+        "rateBps": 0,
+        "startedOn": "2026-09-08",
+        "expiresOn": "2027-10-08",
+        "originalCents": 750000,
+        "feeCents": 30000,
+        "postPromoAprBps": null,
+        "plannedMonthlyPaymentCents": 75000,
+        "hasNewPurchases": true
+      },
+      "notes": "Post-promo APR unknown. Card also has new purchases."
+    },
+    {
+      "accountKey": "everyday-card",
+      "terms": [
+        { "key": "purchase_apr", "rateBps": 2799, "confidence": "user_confirmed", "evidence": "Cardholder agreement" },
+        { "key": "due_day", "int": 22, "confidence": "verified" }
+      ],
+      "notes": "Paid in full monthly."
+    },
+    {
+      "accountKey": "personal-loan",
+      "terms": [
+        { "key": "term_months", "int": 24, "confidence": "verified", "evidence": "Loan agreement" },
+        { "key": "origination_date", "date": "2026-06-24", "confidence": "verified", "evidence": "Loan agreement" },
+        { "key": "maturity_date", "date": "2028-07-01", "confidence": "verified", "evidence": "Loan agreement" },
+        { "key": "scheduled_payment", "amountCents": 38814, "confidence": "verified", "evidence": "Loan agreement" },
+        { "key": "autopay_day", "int": 5, "confidence": "verified" },
+        { "key": "due_day", "int": 5, "confidence": "verified" },
+        { "key": "prepayment_penalty", "text": "None", "confidence": "verified", "evidence": "Loan agreement" },
+        { "key": "interest_rate", "rateBps": 1024, "label": "Fixed (reported by provider)", "source": "plaid", "confidence": "verified" },
+        { "key": "interest_rate", "rateBps": 949, "label": "Discounted fixed rate (disclosure)", "source": "manual", "confidence": "user_confirmed", "evidence": "Truth-in-lending disclosure" },
+        { "key": "apr", "rateBps": 999, "label": "APR (disclosure)", "source": "manual", "confidence": "user_confirmed", "evidence": "Truth-in-lending disclosure" }
+      ],
+      "notes": "Rate conflict between provider and disclosure."
+    },
+    {
+      "accountKey": "auto-loan",
+      "terms": [
+        { "key": "apr", "rateBps": 740, "confidence": "user_confirmed", "evidence": "User-provided" },
+        { "key": "minimum_payment", "amountCents": 51237, "confidence": "user_confirmed", "label": "Contractual minimum" },
+        { "key": "actual_payment", "amountCents": 52000, "confidence": "user_confirmed" },
+        { "key": "due_day", "int": 15, "confidence": "user_confirmed" },
+        { "key": "maturity_date", "text": "Mar 2029", "confidence": "user_confirmed" }
+      ],
+      "notes": "Manual until linked."
+    },
+    {
+      "accountKey": "margin-brokerage",
+      "terms": [{ "key": "margin_rate", "rateBps": 600, "label": "Unverified", "confidence": "conditional", "evidence": "Approximate, from memory" }],
+      "notes": "Negative cash = margin."
+    },
+    {
+      "accountKey": "standby-line",
+      "terms": [{ "key": "credit_limit", "amountCents": 40000, "confidence": "verified" }],
+      "notes": "Usually $0."
+    }
+  ],
+  "commitments": [
+    { "key": "rent", "name": "Rent", "payee": "Oakridge Residential", "amountCents": 165000, "approximate": true, "cadence": "monthly", "dayOfMonth": 3, "kind": "bill", "categoryId": "housing", "fromAccountKey": "main-savings", "matchPattern": "OAKRIDGE" },
+    { "key": "auto-payment", "name": "Auto loan", "payee": "Northline Auto Finance", "amountCents": 52000, "cadence": "monthly", "dayOfMonth": 15, "kind": "loan_payment", "categoryId": null, "fromAccountKey": "main-savings", "toAccountKey": "auto-loan", "matchPattern": "NORTHLINE" },
+    { "key": "personal-loan-payment", "name": "Personal loan", "payee": "Meridian Online", "amountCents": 38814, "cadence": "monthly", "dayOfMonth": 5, "kind": "loan_payment", "categoryId": null, "fromAccountKey": "main-savings", "toAccountKey": "personal-loan", "matchPattern": "LOAN PMT" },
+    { "key": "internet", "name": "Internet", "payee": "Beam Fiber", "amountCents": 5500, "cadence": "monthly", "dayOfMonth": 12, "kind": "bill", "categoryId": "utilities", "fromAccountKey": "main-checking", "matchPattern": "BEAM FIBER" },
+    { "key": "electric", "name": "Electric", "payee": "Prairie Power", "amountCents": 7500, "approximate": true, "cadence": "monthly", "dayOfMonth": 18, "kind": "bill", "categoryId": "utilities", "fromAccountKey": "main-checking", "matchPattern": "PRAIRIE POWER" },
+    { "key": "auto-insurance", "name": "Auto insurance", "payee": "Steadfast Insurance", "amountCents": 49800, "cadence": "semiannual", "dayOfMonth": 20, "months": [3, 9], "kind": "bill", "categoryId": "insurance", "fromAccountKey": "main-checking", "matchPattern": "STEADFAST", "sinkingFund": true }
+  ],
+  "giving": {
+    "recipient": "Grace Fellowship",
+    "monthlyCommitmentCents": 40000,
+    "giftsCents": [12500, 17500, 10000],
+    "dayRange": [1, 2],
+    "nonNegotiable": true,
+    "matchPattern": "GRACE FELLOWSHIP"
+  },
+  "subscriptions": [
+    { "name": "ChatAssist", "cadence": "monthly" },
+    { "name": "Tunewave", "cadence": "monthly" },
+    { "name": "ModelWorks", "cadence": "on_off" },
+    { "name": "AnimeStream", "cadence": "on_off" },
+    { "name": "MeetCloud", "cadence": "on_off" },
+    { "name": "Quill Gold", "cadence": "annual" },
+    { "name": "Daily Brief", "cadence": "annual" }
+  ],
+  "emergencyReserve": { "targetMonths": 2, "strongMonths": 4 },
+  "goals": [
+    { "key": "emergency", "name": "Emergency reserve", "kind": "emergency_reserve", "targetCents": null, "targetDate": null, "linkedAccountKeys": ["emergency-fund"], "notes": "Target: 2 months of essential expenses; 4 months is strong." },
+    { "key": "clear-promo", "name": "Clear the promo balance", "kind": "debt_payoff", "targetCents": 0, "targetDate": "2027-10-08", "linkedAccountKeys": ["promo-card"], "notes": "Before the 0% balance transfer expires." },
+    { "key": "tuition", "name": "Course tuition", "kind": "sinking_fund", "targetCents": 124000, "targetDate": "2027-01-20", "linkedSinkingFundKey": "tuition", "notes": "Plus books (cost TBD)." },
+    { "key": "trip", "name": "Summer trip", "kind": "sinking_fund", "targetCents": null, "targetDate": "2027-04-14", "linkedSinkingFundKey": "trip", "notes": "Cost TBD." },
+    { "key": "home", "name": "Home purchase fund", "kind": "savings", "targetCents": null, "targetDate": "2027-06-30", "notes": "First-time buyer, mid-2027. Amount TBD." }
+  ],
+  "sinkingFunds": [
+    { "key": "insurance", "name": "Auto insurance", "categoryId": "insurance", "targetCents": 49800, "dueDate": "2027-03-20", "cadenceMonths": 6, "startDate": "2026-09-20" },
+    { "key": "tuition", "name": "Course tuition", "categoryId": "education", "targetCents": 124000, "targetNote": "Plus books (TBD)", "dueDate": "2027-01-20", "startDate": "2026-08-01" },
+    { "key": "trip", "name": "Summer trip", "categoryId": "travel", "targetCents": null, "targetNote": "Cost TBD", "dueDate": "2027-04-14", "startDate": "2026-10-01" }
+  ],
+  "unvaluedAssets": [{ "key": "car", "name": "Car", "notes": "Owned vehicle; value not tracked." }],
+  "unknownLiabilities": [{ "key": "401k-loan", "institutionName": "Summit Retirement", "name": "Possible 401(k) loan", "notes": "Unconfirmed. Confirm the balance or delete this placeholder." }]
+}

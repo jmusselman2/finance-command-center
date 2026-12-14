@@ -1,0 +1,15 @@
+node_modules/
+dist/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+.env.local
+.env.*.local
+config/household.local.json
+imports/
+test-results/
+playwright-report/
+qa/screenshots/*.png
+!qa/screenshots/.gitkeep

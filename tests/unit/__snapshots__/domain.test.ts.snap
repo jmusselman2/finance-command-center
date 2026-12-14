@@ -1,0 +1,46 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`weekly review Markdown export > standard variant matches the snapshot 1`] = `
+"# Weekly review — Dec 7–13, 2026
+
+_Generated Dec 13, 2026. Labels: [linked] [manual] [stale] [derived] [inferred] [unknown]._
+
+## Summary
+- Money in: $6,159.52 [linked] (typical week $2,474.32 [derived])
+  - Includes irregular income of $3,615.20; not extrapolated.
+- Spending: $2,123.45 [linked] (typical week $980.00 [derived])
+- Transfers between own accounts: $0.00 (not spending)
+- Loan payments: $0.00 (transfers to loan accounts; not spending)
+- Tracked net worth: $63,354.70 [derived] (excludes 3 unknowns; includes 1 stale)
+
+## Top spends
+| Date | Merchant | Category | Amount |
+| --- | --- | --- | ---: |
+| Dec 12 | Greenleaf Grocery | Groceries | $137.90 |
+
+## Budget — December 2026
+- Spent $4,134.59 of $3,718.00 [derived].
+- Over: Shopping $1,299.63 of $150.00.
+
+## Debt
+- Non-mortgage debt: $28,112.96 [derived] (excludes 2 unknowns); change since last review −$123.45.
+- Promo (Arcadia Rewards ••5531): Will miss; requires $611.53/month.
+
+## Balance changes since last review
+| Account | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Everyday Checking ••4821 | $5,000.00 [linked] | $8,612.08 [linked] | +$3,612.08 |
+| Store Card ••5367 (owed) | Unknown [unknown: Not checked] | Unknown [unknown: Not checked] | n/a |
+
+## Data quality
+- 401(k) ••6045: Balance is stale (61 days old).
+
+## Next actions
+- [x] Resolve: Interest rate conflict
+- [ ] Open promo tracker: Promo will miss
+- [ ] Categorize: 3 uncategorized
+
+## Unresolved questions
+- Which interest rate is correct for Personal Loan ••1177: 10.24% or 9.49%?
+"
+`;
