@@ -6,6 +6,7 @@ import { encryptSecret, decryptSecret } from '@server/lib/crypto';
 import { redact } from '@server/lib/log';
 import { ProviderError } from '@server/sync/provider';
 import { syncInstitution, type SyncContext } from '@server/sync/syncService';
+import { splitTransaction } from '@server/services/transactions';
 import { emptyDb, NOW_ISO, TODAY } from '../helpers/db';
 import { FakePlaidProvider } from '../helpers/fakeProvider';
 import { ACCOUNTS, PAGE_1, PAGE_2, UPDATE_PAGE } from '../fixtures/plaid/sandbox';
@@ -93,6 +94,21 @@ describe('Plaid sync', () => {
     expect(uberAfter.categoryId).toBe('travel');
     expect(rows).toHaveLength(3);
     expect(env.institution().cursor).toBe('cursor-page-3');
+  });
+
+  it('a transaction the bank removes takes its split parts’ unmatch records with it', async () => {
+    await syncInstitution(env.ctx, 'inst-1');
+    const united = env.plaidRows().find((r) => r.merchantName === 'United Airlines')!;
+    const half = (Math.abs(united.amountCents) / 2 / 100).toFixed(2);
+    const rest = ((Math.abs(united.amountCents) - Math.round(Number(half) * 100)) / 100).toFixed(2);
+    splitTransaction(env.db, united.id, { parts: [{ amount: half, categoryId: 'travel' }, { amount: rest, categoryId: 'travel' }] }, NOW_ISO);
+    const parts = env.db.select().from(t.transactions).where(eq(t.transactions.parentId, united.id)).all();
+    for (const part of parts) env.db.insert(t.rejectedTransferPairs).values({ firstKey: 'provider:elsewhere', secondKey: `row:${part.id}`, createdAt: NOW_ISO }).run();
+
+    env.provider.pages.set('cursor-page-2', UPDATE_PAGE);
+    await syncInstitution(env.ctx, 'inst-1');
+    expect(env.plaidRows().find((r) => r.merchantName === 'United Airlines')).toBeUndefined();
+    expect(env.db.select().from(t.rejectedTransferPairs).all()).toEqual([]);
   });
 
   it('resumes from the saved cursor after a failure mid-pagination, applying nothing partial', async () => {

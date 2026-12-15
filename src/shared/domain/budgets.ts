@@ -16,6 +16,7 @@ import {
   subCents,
   type Cents,
 } from '../money/cents';
+import type { CoverageStatus } from './coverage';
 
 export interface BudgetEntry {
   month: MonthKey;
@@ -31,18 +32,29 @@ export interface BudgetLine {
   categoryId: string;
   budget: Cents | null;
   rollover: boolean;
-  carriedIn: Cents;
+  /** Null when an earlier month isn't fully covered, so what is left to carry is unknown. */
+  carriedIn: Cents | null;
   available: Cents | null;
-  spent: Cents;
+  /** Null when no transactions cover the month. */
+  spent: Cents | null;
   remaining: Cents | null;
   /** Percent used in basis points of a percent (10000 = 100%). */
   usedBps: number | null;
   /** Where spending "should" be by today if spent evenly. Null for past/future months. */
   paceTarget: Cents | null;
-  status: 'under' | 'on_pace' | 'over_pace' | 'over' | 'no_budget';
+  /**
+   * Unknown unless the month is completely covered to date, except 'over', which the spending
+   * already seen can show (only a refund in the uncovered days could undo it). Unknown whenever a
+   * rollover budget's carry is unknown.
+   */
+  status: 'under' | 'on_pace' | 'over_pace' | 'over' | 'no_budget' | 'unknown';
+  /** Average of the completely covered months among the last six. */
   sixMonthAverage: Cents | null;
-  lastMonth: Cents;
+  averageMonths: number;
+  lastMonth: Cents | null;
 }
+
+export type MonthStatus = (month: MonthKey) => CoverageStatus;
 
 const MAX_ROLLOVER_MONTHS = 12;
 
@@ -53,13 +65,15 @@ function spentIn(spending: SpendingByMonth, month: MonthKey, categoryId: string)
 /**
  * Rollover carry into `month`: walk back while the previous month has a rollover budget,
  * carrying (available − spent). Can be negative (overspending reduces next month).
+ * Null when any of those months isn't fully covered: unseen spending must not look unspent.
  */
 export function rolloverCarry(
   budgets: readonly BudgetEntry[],
   spending: SpendingByMonth,
   categoryId: string,
   month: MonthKey,
-): Cents {
+  statusOf: MonthStatus,
+): Cents | null {
   const byMonth = new Map(budgets.filter((b) => b.categoryId === categoryId).map((b) => [b.month, b]));
   const chain: BudgetEntry[] = [];
   let cursor = addMonthsToKey(month, -1);
@@ -69,6 +83,7 @@ export function rolloverCarry(
     chain.unshift(entry);
     cursor = addMonthsToKey(cursor, -1);
   }
+  if (chain.some((entry) => statusOf(entry.month) !== 'complete')) return null;
   let carry = cents(0);
   for (const entry of chain) {
     const available = addCents(entry.amount, carry);
@@ -83,6 +98,7 @@ export function computeBudgetLines(args: {
   categoryIds: readonly string[];
   budgets: readonly BudgetEntry[];
   spending: SpendingByMonth;
+  statusOf: MonthStatus;
   paceToleranceBps?: number;
   /** Fixed bills (rent, giving, loan interest) are paid on a date, not spent evenly: no pace marker. */
   fixedCategoryIds?: ReadonlySet<string>;
@@ -92,17 +108,15 @@ export function computeBudgetLines(args: {
   const { year, month: m, day } = parts(today);
   const days = daysInMonth(year, m);
   const tolerance = args.paceToleranceBps ?? 500;
+  const coverage = args.statusOf(month);
+  const previous = addMonthsToKey(month, -1);
+  const averageMonths = Array.from({ length: 6 }, (_, i) => addMonthsToKey(month, -(i + 1))).filter((key) => args.statusOf(key) === 'complete');
 
   return args.categoryIds.map((categoryId) => {
     const entry = args.budgets.find((b) => b.month === month && b.categoryId === categoryId);
-    const spent = spentIn(args.spending, month, categoryId);
-    const lastMonth = spentIn(args.spending, addMonthsToKey(month, -1), categoryId);
-    const history: Cents[] = [];
-    for (let i = 1; i <= 6; i += 1) {
-      const key = addMonthsToKey(month, -i);
-      if (args.spending.has(key)) history.push(spentIn(args.spending, key, categoryId));
-    }
-    const sixMonthAverage = averageCents(history);
+    const spent = coverage === 'none' ? null : spentIn(args.spending, month, categoryId);
+    const lastMonth = args.statusOf(previous) === 'complete' ? spentIn(args.spending, previous, categoryId) : null;
+    const sixMonthAverage = averageCents(averageMonths.map((key) => spentIn(args.spending, key, categoryId)));
     if (!entry) {
       return {
         categoryId,
@@ -116,11 +130,18 @@ export function computeBudgetLines(args: {
         paceTarget: null,
         status: 'no_budget',
         sixMonthAverage,
+        averageMonths: averageMonths.length,
         lastMonth,
       };
     }
-    const carriedIn = entry.rollover ? rolloverCarry(args.budgets, args.spending, categoryId, month) : cents(0);
-    const available = addCents(entry.amount, carriedIn);
+    const carriedIn = entry.rollover ? rolloverCarry(args.budgets, args.spending, categoryId, month, args.statusOf) : cents(0);
+    // Unknown carry means the amount available is unknown too: no figure, no verdict.
+    const available = carriedIn === null ? null : addCents(entry.amount, carriedIn);
+    const base = { categoryId, budget: entry.amount, rollover: entry.rollover, carriedIn, available, sixMonthAverage, averageMonths: averageMonths.length, lastMonth };
+    if (spent === null || available === null || coverage !== 'complete') {
+      const shownOver = spent !== null && available !== null && coverage === 'partial' && spent > available;
+      return { ...base, spent, remaining: null, usedBps: null, paceTarget: null, status: shownOver ? 'over' : 'unknown' };
+    }
     const remaining = subCents(available, spent);
     const usedBps = available > 0 ? ratioBasisPoints(spent, available) : spent > 0 ? 10000 : 0;
     const fixed = args.fixedCategoryIds?.has(categoryId) === true;
@@ -132,20 +153,7 @@ export function computeBudgetLines(args: {
       const paceBps = ratioBasisPoints(spent, paceTarget > 0 ? paceTarget : cents(1)) ?? 0;
       status = paceBps > 10000 + tolerance ? 'over_pace' : 'on_pace';
     }
-    return {
-      categoryId,
-      budget: entry.amount,
-      rollover: entry.rollover,
-      carriedIn,
-      available,
-      spent,
-      remaining,
-      usedBps,
-      paceTarget,
-      status,
-      sixMonthAverage,
-      lastMonth,
-    };
+    return { ...base, spent, remaining, usedBps, paceTarget, status };
   });
 }
 
@@ -162,7 +170,7 @@ export interface SinkingFundInput {
   dueDate: CalendarDate | null;
   cadenceMonths: number | null;
   startDate: CalendarDate;
-  /** Funded amount if held in a linked account (known), else null → accrual is assumed held in cash. */
+  /** Funded amount if held in a linked account (known), else null: there is a plan but no evidence. */
   linkedBalance: Cents | null;
 }
 
@@ -172,7 +180,9 @@ export interface SinkingFundStatus {
   target: Cents | null;
   dueDate: CalendarDate | null;
   monthlyAccrual: Cents | null;
+  /** What the plan says should be set aside by now. */
   accruedToDate: Cents | null;
+  /** What is actually known to be set aside. Null when no account holds it. */
   funded: Cents | null;
   fundedSource: 'linked_account' | 'accrual';
   neededByDue: Cents | null;
@@ -220,8 +230,8 @@ export function sinkingFundStatus(fund: SinkingFundInput, today: CalendarDate): 
   const elapsed = Math.min(totalMonths, Math.max(0, monthsBetween(cycleStart, today)));
   const monthlyAccrual = divideCentsFloor(fund.target, totalMonths);
   const accruedToDate = elapsed >= totalMonths ? fund.target : multiplyCents(monthlyAccrual, elapsed);
-  const funded = fund.linkedBalance ?? accruedToDate;
-  const neededByDue = subCents(fund.target, funded) > 0 ? subCents(fund.target, funded) : cents(0);
+  const setAside = fund.linkedBalance ?? accruedToDate;
+  const neededByDue = subCents(fund.target, setAside) > 0 ? subCents(fund.target, setAside) : cents(0);
   return {
     id: fund.id,
     name: fund.name,
@@ -229,11 +239,12 @@ export function sinkingFundStatus(fund: SinkingFundInput, today: CalendarDate): 
     dueDate: due,
     monthlyAccrual,
     accruedToDate,
-    funded,
+    funded: fund.linkedBalance,
     fundedSource: fund.linkedBalance === null ? 'accrual' : 'linked_account',
     neededByDue,
     monthsRemaining: Math.max(0, totalMonths - elapsed),
-    onTrack: funded >= accruedToDate,
+    // Comparing the plan with itself would always say "on track".
+    onTrack: fund.linkedBalance === null ? null : fund.linkedBalance >= accruedToDate,
   };
 }
 

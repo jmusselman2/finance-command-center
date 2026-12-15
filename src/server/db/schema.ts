@@ -5,7 +5,7 @@
  */
 import { sql } from 'drizzle-orm';
 import type { CalendarDate } from '@shared/dates/calendar';
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const bool = (name: string) => integer(name, { mode: 'boolean' });
 
@@ -229,6 +229,9 @@ export const importBatches = sqliteTable('import_batches', {
   duplicateCount: integer('duplicate_count').notNull(),
   status: text('status', { enum: ['committed', 'undone'] }).notNull(),
   undoneAt: text('undone_at'),
+  /** Dates this file accounts for, even where it has no rows. Null on imports made before these existed. */
+  coversFrom: text('covers_from').$type<CalendarDate>(),
+  coversThrough: text('covers_through').$type<CalendarDate>(),
 });
 
 export const transactions = sqliteTable(
@@ -255,6 +258,10 @@ export const transactions = sqliteTable(
     isSplitParent: bool('is_split_parent').notNull().default(false),
     transferMatchId: text('transfer_match_id').references(() => transferMatches.id),
     irregular: bool('irregular').notNull().default(false),
+    /** Who decided `irregular`. Only "user" survives the next sync; null and "auto" are recomputed. */
+    irregularSource: text('irregular_source', { enum: ['auto', 'user'] }),
+    /** Flagged before irregular_source existed: kept as the user's, but listed until they keep or clear it. */
+    irregularReviewPending: bool('irregular_review_pending').notNull().default(false),
     notes: text('notes'),
     tagsJson: text('tags_json').notNull().default('[]'),
     importBatchId: text('import_batch_id').references(() => importBatches.id),
@@ -271,6 +278,22 @@ export const transactions = sqliteTable(
     index('transactions_account').on(t.accountId),
     index('transactions_parent').on(t.parentId),
   ],
+);
+
+/**
+ * Two transactions the user said are not a transfer pair (they unmatched them). Automatic matching
+ * never pairs them again; matching them by hand removes the row. Keyed by transactionIdentity, not
+ * row id, so the choice survives undoing an import and importing the same file again. Stored with
+ * first_key < second_key. No foreign keys: a rejection outlives the rows until they come back.
+ */
+export const rejectedTransferPairs = sqliteTable(
+  'rejected_transfer_pairs',
+  {
+    firstKey: text('first_key').notNull(),
+    secondKey: text('second_key').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.firstKey, t.secondKey] })],
 );
 
 export const merchantRules = sqliteTable('merchant_rules', {

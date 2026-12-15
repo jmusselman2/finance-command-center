@@ -65,6 +65,16 @@ export function monthlyEquivalent(c: Commitment): Cents {
   }
 }
 
+/** A payment this early still counts for an occurrence. */
+export function paymentWindowStart(due: CalendarDate): CalendarDate {
+  return addDays(due, -10);
+}
+
+/** Does this transaction's text name the commitment's payee? Amount and date are checked separately. */
+export function matchesCommitment(commitment: Pick<Commitment, 'matchPattern' | 'payee'>, txn: DomainTransaction): boolean {
+  return new RegExp(escapeRegex(commitment.matchPattern ?? commitment.payee), 'iu').test(`${txn.merchantName} ${txn.description}`);
+}
+
 /**
  * An occurrence counts as paid if a posted or pending outflow matching the commitment's pattern
  * (or payee) and amount (±10%, or any amount if approximate) appears in the window
@@ -76,13 +86,12 @@ export function isOccurrencePaid(
   transactions: readonly DomainTransaction[],
   today: CalendarDate,
 ): boolean {
-  const pattern = new RegExp(escapeRegex(commitment.matchPattern ?? commitment.payee), 'iu');
-  const windowStart = addDays(occurrence.date, -10);
+  const windowStart = paymentWindowStart(occurrence.date);
   const tolerance = divideCentsFloor(occurrence.amount, 10);
   return transactions.some((t) => {
     if (t.amount >= 0 || t.date < windowStart || t.date > today) return false;
     if (daysBetween(t.date, occurrence.date) > 10) return false;
-    if (!pattern.test(`${t.merchantName} ${t.description}`)) return false;
+    if (!matchesCommitment(commitment, t)) return false;
     if (occurrence.approximate) return true;
     return absCents(subCents(absCents(t.amount), occurrence.amount)) <= tolerance;
   });

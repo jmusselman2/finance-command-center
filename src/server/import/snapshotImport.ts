@@ -163,7 +163,7 @@ function applyAccount(tx: Db, account: AccountPlan, context: { importId: string;
     tx.update(t.transactions).set({ categoryId, fileCategoryId: categoryId, categorySource: confirmed ? 'user' : 'import', updatedAt: nowIso }).where(eq(t.transactions.id, row.id)).run();
   }
 
-  if (account.newTransactions.length === 0) return;
+  if (account.newTransactions.length === 0 && account.covers === null) return;
   const batchId = newId();
   tx.insert(t.importBatches)
     .values({
@@ -176,6 +176,8 @@ function applyAccount(tx: Db, account: AccountPlan, context: { importId: string;
       rowCount: account.newTransactions.length,
       duplicateCount: account.duplicates,
       status: 'committed',
+      coversFrom: account.covers?.from ?? null,
+      coversThrough: account.covers?.through ?? null,
     })
     .run();
   for (const x of account.newTransactions) {

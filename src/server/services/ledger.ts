@@ -3,11 +3,11 @@
  * (figures with staleness, paychecks, next payday, commitments).
  */
 import { eq, inArray, isNull, or } from 'drizzle-orm';
-import { addDays, type CalendarDate } from '@shared/dates/calendar';
+import { addDays, daysBetween, type CalendarDate } from '@shared/dates/calendar';
 import { classifyAll, type ClassifiedTransaction } from '@shared/domain/classification';
-import { inferPaydays, recognizePaychecks, type PaycheckAnalysis, type PaycheckConfig, type PaydayInference } from '@shared/domain/paychecks';
+import { inferPaydays, PAYCHECK_WINDOW_DAYS, recognizePaychecks, type CoveredDates, type PaycheckAnalysis, type PaycheckConfig, type PaydayInference } from '@shared/domain/paychecks';
 import { DEFAULT_STALENESS, figureFrom, unknownFigure, type StalenessThresholds } from '@shared/domain/provenance';
-import { proposeTransferMatches } from '@shared/domain/transfers';
+import { countedTransactions, proposeTransferMatches } from '@shared/domain/transfers';
 import type {
   Commitment,
   DomainAccount,
@@ -27,19 +27,25 @@ import {
   categoryMap,
   getAppSettings,
   getHousehold,
+  getSetting,
   listAccountRows,
   listBalances,
   listHoldings,
   listPromos,
+  listRejectedTransferPairKeys,
   listTerms,
   listTransactionRows,
   listTransactions,
+  setSetting,
   toDomainAccount,
+  toDomainTransaction,
   type AccountRow,
 } from '../db/repo';
 import * as t from '../db/schema';
 import { newId } from '../lib/ids';
 import { TRANSFER_CATEGORY_IDS } from '../seed/categories';
+import { buildCoverage, type LedgerCoverage } from './coverage';
+import { TRANSACTION_GRACE_DAYS } from '@shared/domain/coverage';
 import { commitmentsFromConfig } from './household';
 
 export interface Ledger {
@@ -62,6 +68,7 @@ export interface Ledger {
   paycheckConfig: PaycheckConfig | null;
   paychecks: PaycheckAnalysis;
   payday: PaydayInference | null;
+  coverage: LedgerCoverage;
 }
 
 export function accountLabel(account: Pick<DomainAccount, 'institutionName' | 'name' | 'mask'>): string {
@@ -70,7 +77,7 @@ export function accountLabel(account: Pick<DomainAccount, 'institutionName' | 'n
 
 export function paycheckConfigFrom(config: HouseholdConfig | null, accountRows: readonly AccountRow[]): PaycheckConfig | null {
   if (!config) return null;
-  const byKey = new Map(accountRows.filter((a) => a.configKey).map((a) => [a.configKey ?? '', a.id]));
+  const byKey = new Map(accountRows.filter((a) => a.configKey && a.supersededByAccountId === null).map((a) => [a.configKey ?? '', a.id]));
   const pay = config.income.paycheck;
   const fixedSplits = pay.fixedSplits.flatMap((s) => {
     const accountId = byKey.get(s.accountKey);
@@ -112,10 +119,12 @@ export function loadLedger(db: Db, today: CalendarDate): Ledger {
   const balances = listBalances(db);
   const figures = new Map(accounts.map((a) => [a.id, figureForAccount(balances.get(a.id), today, staleness)]));
   const categories = categoryMap(db);
-  const transactions = listTransactions(db);
+  const transactionRows = listTransactionRows(db);
+  const transactions = countedTransactions(transactionRows.map(toDomainTransaction), accounts);
   const classified = classifyAll(transactions, categories);
+  const coverage = buildCoverage(db, { accounts: accountRows, rows: transactionRows, today, graceDays: TRANSACTION_GRACE_DAYS, labelOf: accountLabel });
   const paycheckConfig = paycheckConfigFrom(household, accountRows);
-  const paychecks = paycheckConfig ? recognizePaychecks(transactions, paycheckConfig) : { paychecks: [], irregularIds: [] };
+  const paychecks = paycheckConfig ? recognizePaychecks(transactions, paycheckConfig, coveredDates(coverage, today, TRANSACTION_GRACE_DAYS)) : { paychecks: [], irregularIds: [] };
   const payday = paycheckConfig ? inferPaydays(paychecks.paychecks, today, paycheckConfig.cadenceDays) : null;
   return {
     today,
@@ -137,6 +146,17 @@ export function loadLedger(db: Db, today: CalendarDate): Ledger {
     paycheckConfig,
     paychecks,
     payday,
+    coverage,
+  };
+}
+
+/** Account windows for paycheck matching; a window that is current counts as reaching past today. */
+function coveredDates(coverage: LedgerCoverage, today: CalendarDate, graceDays: number): CoveredDates {
+  return (accountId) => {
+    const window = coverage.windows.get(accountId);
+    if (!window) return null;
+    const current = daysBetween(window.through, today) <= graceDays;
+    return { from: window.from, gaps: window.gaps ?? [], through: current ? addDays(today, PAYCHECK_WINDOW_DAYS) : window.through };
   };
 }
 
@@ -164,9 +184,10 @@ export function marginFor(ledger: Ledger, accountId: string): Cents {
  */
 export function reclassify(db: Db, today: CalendarDate): { rulesApplied: number; matches: number; irregular: number } {
   const rulesApplied = applyMerchantRules(db);
-  const transactions = listTransactions(db, { from: addDays(today, -800) });
-  const proposals = proposeTransferMatches(transactions, TRANSFER_CATEGORY_IDS);
-  const accountsById = new Map(listAccountRows(db).map((a) => [a.id, a]));
+  const accountRows = listAccountRows(db);
+  const transactions = countedTransactions(listTransactions(db, { from: addDays(today, -800) }), accountRows);
+  const proposals = proposeTransferMatches(transactions, TRANSFER_CATEGORY_IDS, listRejectedTransferPairKeys(db));
+  const accountsById = new Map(accountRows.map((a) => [a.id, a]));
   const byId = new Map(transactions.map((tx) => [tx.id, tx]));
   const rowsById = new Map(listTransactionRows(db, { from: addDays(today, -800) }).map((row) => [row.id, row]));
   const now = new Date().toISOString();
@@ -193,17 +214,47 @@ export function reclassify(db: Db, today: CalendarDate): { rulesApplied: number;
     }
   });
 
-  const household = getHousehold(db);
-  const config = paycheckConfigFrom(household, listAccountRows(db));
-  let irregular = 0;
-  if (config) {
-    const analysis = recognizePaychecks(listTransactions(db), config);
-    if (analysis.irregularIds.length > 0) {
-      db.update(t.transactions).set({ irregular: true }).where(inArray(t.transactions.id, analysis.irregularIds)).run();
-      irregular = analysis.irregularIds.length;
+  return { rulesApplied, matches: proposals.length, irregular: flagIrregularIncome(db, accountRows, today) };
+}
+
+/**
+ * Bump when a change to merchant rules, transfer matching or paycheck recognition must be applied
+ * to rows already stored. Sync and import reclassify on their own; startup only when this changes.
+ */
+export const RECLASSIFY_RULES_VERSION = 1;
+const RULES_VERSION_KEY = 'reclassifyRulesVersion';
+
+/** Runs reclassify once per rules version. Returns whether it ran. */
+export function reclassifyOnRulesChange(db: Db, today: CalendarDate): boolean {
+  if (getSetting<number>(db, RULES_VERSION_KEY) === RECLASSIFY_RULES_VERSION) return false;
+  reclassify(db, today);
+  setSetting(db, RULES_VERSION_KEY, RECLASSIFY_RULES_VERSION);
+  return true;
+}
+
+/**
+ * Recomputes every automatic flag from scratch, so a deposit stops being irregular once its other
+ * half arrives. A choice the user made is never touched.
+ */
+function flagIrregularIncome(db: Db, accountRows: AccountRow[], today: CalendarDate): number {
+  const config = paycheckConfigFrom(getHousehold(db), accountRows);
+  if (!config) return 0;
+  const rows = listTransactionRows(db);
+  const userDecided = new Set(rows.filter((row) => row.irregularSource === 'user').map((row) => row.id));
+  const graceDays = TRANSACTION_GRACE_DAYS;
+  const coverage = buildCoverage(db, { accounts: accountRows, rows, today, graceDays, labelOf: accountLabel });
+  const candidates = countedTransactions(rows.map(toDomainTransaction), accountRows).map((tx) => (userDecided.has(tx.id) ? tx : { ...tx, irregular: false }));
+  const irregular = new Set(recognizePaychecks(candidates, config, coveredDates(coverage, today, graceDays)).irregularIds.filter((id) => !userDecided.has(id)));
+  db.transaction((tx) => {
+    for (const row of rows) {
+      if (userDecided.has(row.id) || row.irregular === irregular.has(row.id)) continue;
+      tx.update(t.transactions)
+        .set({ irregular: irregular.has(row.id), irregularSource: irregular.has(row.id) ? 'auto' : null })
+        .where(eq(t.transactions.id, row.id))
+        .run();
     }
-  }
-  return { rulesApplied, matches: proposals.length, irregular };
+  });
+  return irregular.size;
 }
 
 export function ruleMatches(rule: { matchType: 'contains' | 'equals'; pattern: string }, merchantName: string, description: string): boolean {

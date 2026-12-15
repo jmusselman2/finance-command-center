@@ -12,7 +12,7 @@ import { Card, CardBody, CardHeader } from '../components/ui/card';
 import { Checkbox } from '../components/ui/controls';
 import { Field, Input } from '../components/ui/input';
 import { Select } from '../components/ui/select';
-import { api, send, useAction, useApi } from '../lib/api';
+import { api, send, useAction, useApi, useMeta } from '../lib/api';
 import { useToast } from '../lib/toast';
 import { SnapshotImportCard } from './import-snapshot';
 
@@ -58,6 +58,8 @@ export function ImportPage() {
   const [mapping, setMapping] = useState<CsvMapping | null>(null);
   const [mappingName, setMappingName] = useState('');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [covers, setCovers] = useState<{ from: string; through: string } | null>(null);
+  const meta = useMeta();
   const [previewError, setPreviewError] = useState<string | null>(null);
   const jsonFile = file && isJson(file.name, file.text) ? file : null;
   const headers = useMemo(() => (file && !isJson(file.name, file.text) && !isOfx(file.name, file.text) ? headersOf(file.text) : []), [file]);
@@ -65,6 +67,7 @@ export function ImportPage() {
 
   const onFile = async (selected: File | undefined) => {
     setPreview(null);
+    setCovers(null);
     setPreviewError(null);
     if (!selected) return;
     if (selected.size > 10_000_000) {
@@ -90,19 +93,32 @@ export function ImportPage() {
   };
 
   const requestBody = () => ({ fileName: file?.name ?? '', content: file?.text ?? '', accountId: accountId ?? '', mapping: file && isOfx(file.name, file.text) ? null : mapping });
+  const coversChanged = preview !== null && covers !== null && (covers.from !== (preview.coversFrom ?? '') || covers.through !== (preview.coversThrough ?? ''));
+  // A blank date would make the server fall back to the file's dates, or save nothing at all.
+  const coversMissing = coversChanged && covers !== null && (covers.from === '' || covers.through === '');
+  // The preview's dates are the file's own first and last transaction; covered dates may widen them, never narrow them.
+  const fromTooLate = preview?.coversFrom != null && covers !== null && covers.from !== '' && covers.from > preview.coversFrom ? preview.coversFrom : null;
+  const throughTooEarly = preview?.coversThrough != null && covers !== null && covers.through !== '' && covers.through < preview.coversThrough ? preview.coversThrough : null;
+  // Nothing after today can be covered yet; the server would refuse the whole import.
+  const today = meta.data?.today ?? null;
+  const throughTooLate = today !== null && covers !== null && covers.through !== '' && covers.through > today ? today : null;
+  const commitBody = () => ({ ...requestBody(), ...(coversChanged && covers ? { coversFrom: covers.from || null, coversThrough: covers.through || null } : {}) });
   const runPreview = async () => {
     setPreviewError(null);
     try {
-      setPreview(await api.importPreview(requestBody()));
+      const result = await api.importPreview(requestBody());
+      setPreview(result);
+      setCovers({ from: result.coversFrom ?? '', through: result.coversThrough ?? '' });
     } catch (error) {
       setPreview(null);
       setPreviewError(error instanceof Error ? error.message : 'Preview failed.');
     }
   };
-  const commit = useAction(() => send('/api/import/commit', 'POST', requestBody()), {
+  const commit = useAction(() => send('/api/import/commit', 'POST', commitBody()), {
     onSuccess: (r) => {
-      const result = r as { added: number; duplicates: number };
-      notify('success', `Imported ${result.added} new transaction${result.added === 1 ? '' : 's'}; skipped ${result.duplicates} duplicate${result.duplicates === 1 ? '' : 's'}.`);
+      const result = r as { batchId: string | null; added: number; duplicates: number };
+      const datesOnly = result.added === 0 && coversChanged;
+      notify('success', datesOnly ? (result.batchId !== null ? 'Covered dates saved.' : 'Those dates were already covered.') : `Imported ${result.added} new transaction${result.added === 1 ? '' : 's'}; skipped ${result.duplicates} duplicate${result.duplicates === 1 ? '' : 's'}.`);
       setPreview(null);
       setFile(null);
     },
@@ -193,9 +209,9 @@ export function ImportPage() {
             description={preview ? `${preview.newCount} new · ${preview.duplicateCount} duplicate${preview.duplicateCount === 1 ? '' : 's'} (skipped)${preview.errors.length > 0 ? ` · ${preview.errors.length} row error(s)` : ''}` : 'Nothing is saved until you import.'}
             actions={
               preview ? (
-                <Button variant="primary" disabled={preview.newCount === 0} loading={commit.isPending} onClick={() => commit.mutate(undefined)}>
+                <Button variant="primary" disabled={(preview.newCount === 0 && !coversChanged) || coversMissing || fromTooLate !== null || throughTooEarly !== null || throughTooLate !== null} loading={commit.isPending} onClick={() => commit.mutate(undefined)}>
                   <Upload aria-hidden />
-                  Import {preview.newCount}
+                  {preview.newCount === 0 && coversChanged ? 'Save covered dates' : `Import ${preview.newCount}`}
                 </Button>
               ) : null
             }
@@ -207,6 +223,16 @@ export function ImportPage() {
               <EmptyState icon={FileUp} title="No preview yet" body="Choose a file and an account, check the mapping, then preview." />
             ) : (
               <div className="flex flex-col gap-3">
+                {covers ? (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field label="Covers from" htmlFor="covers-from" hint="First day this file accounts for. Never later than its first transaction" error={coversMissing && covers.from === '' ? 'Enter a date' : fromTooLate ? `On or before ${formatShortDate(fromTooLate)}` : undefined}>
+                      <Input id="covers-from" type="date" value={covers.from} onChange={(e) => setCovers({ ...covers, from: e.target.value })} />
+                    </Field>
+                    <Field label="Covers through" htmlFor="covers-through" hint="Use the statement’s end date if it’s later than the last transaction" error={coversMissing && covers.through === '' ? 'Enter a date' : throughTooEarly ? `On or after ${formatShortDate(throughTooEarly)}` : throughTooLate ? `On or before ${formatShortDate(throughTooLate)}` : undefined}>
+                      <Input id="covers-through" type="date" value={covers.through} {...(today ? { max: today } : {})} onChange={(e) => setCovers({ ...covers, through: e.target.value })} />
+                    </Field>
+                  </div>
+                ) : null}
                 {preview.errors.length > 0 ? (
                   <ul className="rounded-md border border-border bg-warning-soft p-3 text-body text-fg">
                     {preview.errors.slice(0, 5).map((e) => (

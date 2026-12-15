@@ -1,4 +1,4 @@
-import { daysBetween, type CalendarDate } from '../dates/calendar';
+import { daysBetween, minDate, type CalendarDate } from '../dates/calendar';
 import { addCents, cents, negCents, type Cents } from '../money/cents';
 import type { BasisPoints } from '../money/rates';
 import type { Figure, Provenance, RateFigure, Total } from '../schemas/primitives';
@@ -10,8 +10,9 @@ export interface StalenessThresholds {
 }
 
 export const DEFAULT_STALENESS: StalenessThresholds = {
-  linkedBalanceDays: 3,
-  manualBalanceDays: 30,
+  // A rough monthly snapshot is the goal: a balance up to a month old still counts as current.
+  linkedBalanceDays: 31,
+  manualBalanceDays: 31,
   manualTermDays: 90,
 };
 
@@ -126,7 +127,12 @@ export function sumFigures(items: ReadonlyArray<{ figure: Figure; label: string 
   return { cents: total, unknownCount, staleCount, inferredCount, unknownLabels };
 }
 
-/** A derived figure built from components: stale if any component is stale, unknown if any is unknown. */
+const CONFIDENCE_ORDER = ['verified', 'user_confirmed', 'conditional', 'inferred'] as const;
+
+/**
+ * A derived figure built from components: stale if any component is stale, unknown if any is
+ * unknown, as certain as its weakest component and as old as its oldest.
+ */
 export function derivedFigure(
   amount: Cents | null,
   components: readonly Figure[],
@@ -134,11 +140,12 @@ export function derivedFigure(
   explanation: string,
   unknownReason = 'Depends on a value that is unknown.',
 ): Figure {
+  const inputs = components.flatMap((c) => (c.provenance ? [c.provenance] : []));
   const provenance: Provenance = {
     source: 'derived',
-    asOf: today,
+    asOf: inputs.map((p) => p.asOf).reduce(minDate, today),
     retrievedAt: new Date().toISOString(),
-    confidence: components.some((c) => c.provenance?.confidence === 'inferred') ? 'inferred' : 'verified',
+    confidence: [...CONFIDENCE_ORDER].reverse().find((level) => inputs.some((p) => p.confidence === level)) ?? 'verified',
     evidenceNote: null,
   };
   if (amount === null || components.some((c) => c.status === 'unknown')) {

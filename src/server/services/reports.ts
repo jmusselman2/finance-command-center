@@ -4,15 +4,19 @@
 import {
   addDays,
   addMonthsToKey,
-  daysBetween,
-  endOfMonth,
+  formatMonthShort,
+  fromParts,
   monthKey,
   monthRange,
+  monthStart,
   parts,
+  type CalendarDate,
   type MonthKey,
 } from '@shared/dates/calendar';
 import { buildSankey, monthlyCashFlow } from '@shared/domain/cashflow';
-import { changeSince, computeNetWorth, isCounted, netWorthSeries, seriesGroupFor, type NetWorthMode } from '@shared/domain/networth';
+import { accountChange, historyOf } from '@shared/domain/balanceChange';
+import { formatCoveredSpan } from '@shared/domain/coverage';
+import { computeNetWorth, isCounted, netWorthSeries, seriesDates, seriesGroupFor, type NetWorthMode, type SnapshotPoint } from '@shared/domain/networth';
 import { sumFigures, unknownFigure } from '@shared/domain/provenance';
 import { addCents, cents, maxCents, multiplyCents, negCents, ratioBasisPoints, subCents, sumCents, type Cents } from '@shared/money/cents';
 import type { CashFlowResponse, GivingResponse, InvestmentAccountDto, InvestmentsResponse, NetWorthResponse } from '@shared/schemas/api';
@@ -49,19 +53,24 @@ export function debtPaymentsForMonth(ledger: Ledger, month: MonthKey): Cents {
 export function cashFlowResponse(ledger: Ledger, selected: MonthKey | null): CashFlowResponse {
   const current = monthKey(ledger.today);
   const months = monthRange(addMonthsToKey(current, -11), current);
-  const flows = monthlyCashFlow(ledger.classified, ledger.categories, months);
-  const selectedMonth = selected && months.includes(selected) ? selected : current;
+  const flows = monthlyCashFlow(ledger.classified, ledger.categories, months, ledger.coverage.month);
+  const latestWithData = [...flows].reverse().find((f) => f.coverage.status !== 'none')?.month ?? current;
+  const selectedMonth = selected && months.includes(selected) ? selected : latestWithData;
   const flow = flows.find((f) => f.month === selectedMonth);
   const byGroup = { ...(flow?.byGroup ?? {}) };
   const giving = byGroup['Giving'] ?? cents(0);
   delete byGroup['Giving'];
-  const debtPayments = debtPaymentsForMonth(ledger, selectedMonth);
+  const hasData = flow !== undefined && flow.coverage.status !== 'none';
+  const debtPayments = hasData ? debtPaymentsForMonth(ledger, selectedMonth) : cents(0);
+  const income = flow?.income ?? cents(0);
+  const irregularIncome = flow?.irregularIncome ?? cents(0);
   const sankey = buildSankey({
-    regularIncome: flow ? subCents(flow.income, flow.irregularIncome) : cents(0),
-    irregularIncome: flow?.irregularIncome ?? cents(0),
+    regularIncome: subCents(income, irregularIncome),
+    irregularIncome,
     spendingByGroup: byGroup,
     giving,
     debtPayments,
+    partial: flow?.coverage.status !== 'complete',
   });
   const groups = new Map<string, string[]>();
   for (const category of ledger.categories.values()) {
@@ -71,9 +80,10 @@ export function cashFlowResponse(ledger: Ledger, selected: MonthKey | null): Cas
   return {
     months: flows,
     selectedMonth,
+    dataSpan: { from: ledger.coverage.from, through: ledger.coverage.through },
     sankey,
-    debtPayments,
-    giving,
+    debtPayments: hasData ? debtPayments : null,
+    giving: hasData ? giving : null,
     groups: [...groups.entries()].map(([name, categoryIds]) => ({ name, categoryIds })),
   };
 }
@@ -137,19 +147,17 @@ export function netWorthResponse(db: Db, ledger: Ledger, mode: NetWorthMode): Ne
   const inputs = ledger.accounts.map((account) => ({ account, figure: ledger.figures.get(account.id) ?? unknownFigure('No balance.'), margin: marginFor(ledger, account.id) }));
   const result = computeNetWorth(inputs, mode);
   const snapshots = listSnapshots(db);
-  const start = endOfMonth(addDays(ledger.today, -540));
-  const dates = [];
-  for (let m = monthKey(start); m < monthKey(ledger.today); m = addMonthsToKey(m, 1)) dates.push(endOfMonth(`${m}-01` as typeof ledger.today));
-  dates.push(ledger.today);
-  const series = netWorthSeries(ledger.accounts, snapshots, dates).filter((p) => snapshots.some((s) => s.date <= p.date));
+  const series = netWorthSeries(ledger.accounts, snapshots, seriesDates(snapshots, ledger.today));
+  const byAccount = new Map<string, SnapshotPoint[]>();
+  for (const s of snapshots) byAccount.set(s.accountId, [...(byAccount.get(s.accountId) ?? []), s]);
   const rows = result.lines.map((line) => {
     const account = ledger.accountsById.get(line.accountId);
-    const points = snapshots.filter((s) => s.accountId === line.accountId);
-    const figure = ledger.figures.get(line.accountId);
-    const current = line.isMarginLine ? null : (figure?.cents ?? null);
-    // A change is only meaningful if the current value was recorded inside the window.
-    const asOf = figure?.provenance?.asOf ?? ledger.today;
-    const windowChange = (days: number) => (line.isMarginLine || daysBetween(asOf, ledger.today) >= days ? null : changeSince(points, ledger.today, days, current));
+    // A linked account's changes start from the manual copy it replaced, as in Overview's totals.
+    const points = account ? historyOf(account, ledger.accounts, byAccount) : (byAccount.get(line.accountId) ?? []);
+    const newest = points.filter((p) => p.amount !== null).reduce<CalendarDate | null>((max, p) => (max === null || p.date > max ? p.date : max), null);
+    // Dated whenever the newest balance isn't today's, so a carried-forward change says where it stops.
+    const changesEnd = newest !== null && newest < ledger.today ? newest : null;
+    const windowChange = (days: number) => (line.isMarginLine ? null : (accountChange(points, addDays(ledger.today, -days))?.amount ?? null));
     return {
       accountId: line.accountId,
       label: line.label,
@@ -159,6 +167,7 @@ export function netWorthResponse(db: Db, ledger: Ledger, mode: NetWorthMode): Ne
       change1m: windowChange(30),
       change3m: windowChange(91),
       change1y: windowChange(365),
+      changesEnd,
       isMarginLine: line.isMarginLine,
     };
   });
@@ -192,28 +201,42 @@ export function givingResponse(ledger: Ledger): GivingResponse {
   const givingRows = ledger.classified.filter((row) => row.treatment === 'expense' && row.categoryId !== null && ledger.categories.get(row.categoryId)?.isGiving === true);
   const current = monthKey(ledger.today);
   const months = monthRange(addMonthsToKey(current, -11), current).map((month) => {
-    const inMonth = givingRows.filter((row) => monthKey(row.txn.date) === month);
+    const coverage = ledger.coverage.month(month);
+    const known = coverage.status !== 'none';
+    const inMonth = known ? givingRows.filter((row) => monthKey(row.txn.date) === month) : [];
     const primaryRows = inMonth.filter((row) => pattern.test(`${row.txn.merchantName} ${row.txn.description}`));
     return {
       month,
+      coverage,
       committed: commitment,
-      primary: sumCents(primaryRows.map((row) => row.spending)),
-      other: sumCents(inMonth.filter((row) => !primaryRows.includes(row)).map((row) => row.spending)),
+      primary: known ? sumCents(primaryRows.map((row) => row.spending)) : null,
+      other: known ? sumCents(inMonth.filter((row) => !primaryRows.includes(row)).map((row) => row.spending)) : null,
       gifts: inMonth.length,
     };
   });
   const year = parts(ledger.today).year;
+  const yearStart = fromParts(year, 1, 1);
+  const yearCoverage = ledger.coverage.range(yearStart, ledger.today);
+  const monthsThisYear = months.filter((m) => parts(monthStart(m.month)).year === year);
+  const fullMonths = monthsThisYear.filter((m) => m.coverage.status === 'complete');
   const ytdRows = givingRows.filter((row) => parts(row.txn.date).year === year);
   const ytd = sumCents(ytdRows.map((row) => row.spending));
   const netIncome = sumCents(ledger.classified.filter((row) => row.treatment === 'income' && parts(row.txn.date).year === year).map((row) => row.income));
   const thisMonth = months[months.length - 1];
   const thisMonthPrimary = thisMonth?.primary ?? cents(0);
+  // "Given in full" is true as soon as the gifts are seen; anything less needs the whole month's data.
+  const givenInFull = thisMonthPrimary >= commitment && commitment > 0;
+  const monthKnown = thisMonth?.coverage.status === 'complete';
   return {
     recipient,
     monthlyCommitment: commitment,
     months,
-    yearToDate: ytd,
-    yearToDateCommitted: multiplyCents(commitment, parts(ledger.today).month),
+    yearToDate: yearCoverage.status === 'none' ? null : ytd,
+    yearLabel: yearCoverage.status === 'complete' || !yearCoverage.from || !yearCoverage.through ? 'Year to date' : `${formatCoveredSpan(yearCoverage.from, yearCoverage.through)}${yearCoverage.gaps.length > 0 ? ', with gaps' : ''}`,
+    compared:
+      fullMonths.length === 0
+        ? null
+        : { label: monthListLabel(fullMonths.map((m) => m.month)), given: sumCents(fullMonths.map((m) => addCents(m.primary ?? cents(0), m.other ?? cents(0)))), committed: multiplyCents(commitment, fullMonths.length) },
     percentOfNet: netIncome > 0 ? ratioBasisPoints(ytd, netIncome) : null,
     percentOfGross: null,
     grossIncomeKnown: false,
@@ -222,6 +245,15 @@ export function givingResponse(ledger: Ledger): GivingResponse {
       .slice(-12)
       .reverse()
       .map((row) => ({ id: row.txn.id, date: row.txn.date, payee: row.txn.merchantName, amount: row.spending, toPrimary: pattern.test(`${row.txn.merchantName} ${row.txn.description}`) })),
-    thisMonthStatus: thisMonthPrimary >= commitment && commitment > 0 ? 'complete' : thisMonthPrimary > 0 ? 'partial' : 'not_yet',
+    thisMonthStatus: givenInFull ? 'complete' : !monthKnown ? 'unknown' : thisMonthPrimary > 0 ? 'partial' : 'not_yet',
   };
+}
+
+/** "Oct", "Jan–Dec" for a run of months, "Jan, Mar" otherwise. */
+export function monthListLabel(months: readonly MonthKey[]): string {
+  const first = months[0];
+  const last = months[months.length - 1];
+  if (!first || !last || first === last) return first ? formatMonthShort(first) : '';
+  const isRun = monthRange(first, last).length === months.length;
+  return isRun ? `${formatMonthShort(first)}–${formatMonthShort(last)}` : months.map(formatMonthShort).join(', ');
 }

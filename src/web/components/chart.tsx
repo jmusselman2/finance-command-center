@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { formatMonthShort } from '@shared/dates/calendar';
 import { cents as toCents, formatMoney } from '@shared/money/cents';
+import type { RangeCoverageDto } from '@shared/schemas/primitives';
 
 /** Recharts values are integer cents; axes use compact money. */
 export function axisMoney(value: number): string {
@@ -9,6 +10,17 @@ export function axisMoney(value: number): string {
 
 export function axisMonth(value: string): string {
   return /^\d{4}-\d{2}$/u.test(value) ? formatMonthShort(value) : value;
+}
+
+/** One line saying which months on a chart have no data or only part of it. Null when all are complete. */
+export function monthGapNote(months: ReadonlyArray<{ month: string; coverage: RangeCoverageDto }>): string | null {
+  const partial = months.filter((m) => m.coverage.status === 'partial').map((m) => formatMonthShort(m.month));
+  const empty = months.some((m) => m.coverage.status === 'none');
+  const parts = [
+    empty ? 'Gaps are months with no data, not months with $0.' : '',
+    partial.length > 0 ? `${partial.join(', ')} ${partial.length === 1 ? 'is' : 'are'} only partly covered.` : '',
+  ].filter((part) => part !== '');
+  return parts.length > 0 ? parts.join(' ') : null;
 }
 
 export interface TooltipRow {

@@ -2,14 +2,14 @@ import { ArrowRight, CalendarClock, CheckCircle2, CircleAlert, CreditCard, HandH
 import { Link } from 'react-router';
 import { useState } from 'react';
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from 'recharts';
-import { formatLongDate, formatMonthKeyLong, formatShortDate, formatWeekdayDate } from '@shared/dates/calendar';
-import { cents, formatMoney, ratioBasisPoints, subCents } from '@shared/money/cents';
+import { type CalendarDate, formatLongDate, formatMonthKeyLong, formatShortDate, formatWeekdayDate } from '@shared/dates/calendar';
+import { cents, formatMoney, ratioBasisPoints } from '@shared/money/cents';
 import { basisPointsToPercent } from '@shared/money/rates';
-import type { AttentionItem, Overview, TimelineEvent } from '@shared/schemas/api';
+import type { AttentionItem, BalanceChangeDto, Overview, TimelineEvent } from '@shared/schemas/api';
 import { categoryColor, CategoryChip, useCategoryLookup } from '../components/category';
-import { axisMoney, axisMonth, ChartTooltipBox, Legend } from '../components/chart';
+import { axisMoney, axisMonth, ChartTooltipBox, Legend, monthGapNote } from '../components/chart';
 import { AnimatedMoney, KpiCard } from '../components/kpi';
-import { Money, TotalNote, UnknownValue } from '../components/money';
+import { CoverageNote, Money, TotalNote, UnknownValue } from '../components/money';
 import { PageHeader } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Badge } from '../components/ui/badge';
@@ -18,6 +18,8 @@ import { Card, CardBody, CardHeader } from '../components/ui/card';
 import { ProgressBar } from '../components/ui/controls';
 import { api, useApi, useMeta } from '../lib/api';
 import { cn } from '../lib/cn';
+import { changePeriodText, comparedNoteText, recordedNoteText } from '../lib/balanceDates';
+import { monthPaceBar, monthPaceText } from '../lib/monthPace';
 
 function SafeToSpendMath({ data }: { data: Overview['safeToSpend'] }) {
   return (
@@ -32,26 +34,44 @@ function SafeToSpendMath({ data }: { data: Overview['safeToSpend'] }) {
           <Money cents={line.amount} />
         </div>
       ))}
-      {data.lines.length === 0 ? <p className="text-fg-2">{data.figure.explanation}</p> : null}
+      {data.figure.cents === null ? <p className="mt-1 text-fg-2">{data.figure.explanation}</p> : data.caveat ? <p className="mt-1 text-fg-2">{data.caveat}</p> : null}
+      {data.reserve ? (
+        <p className="mt-1 border-t border-border pt-2 text-fg-2">
+          Emergency reserve: {data.reserve.target === null || data.reserve.held === null ? 'unknown' : `${formatMoney(data.reserve.held)} of ${formatMoney(data.reserve.target)}`}. Shown for reference, not subtracted.
+        </p>
+      ) : null}
     </div>
   );
 }
 
+/** A recorded change with its real dates. "in 30 days" only when the balances really span that. */
+function ChangeText({ change, period, missing, tone }: { change: BalanceChangeDto; period: string; missing: string; tone: (amount: number) => string }) {
+  const { data: meta } = useMeta();
+  if (change.amount === null || change.to === null) return <span>{missing}</span>;
+  return (
+    <span>
+      <Money cents={change.amount} signed tone="plain" className={tone(change.amount)} /> {changePeriodText(change, meta?.today ?? null, period)}
+      {comparedNoteText(change) ? <span className="block text-caption text-fg-2">{comparedNoteText(change)}</span> : null}
+    </span>
+  );
+}
+
+/** Dates a total that isn't built from current balances. */
+function RecordedNote({ recorded, today }: { recorded: Overview['netWorth']['recorded']; today: CalendarDate | undefined }) {
+  const note = today ? recordedNoteText(recorded, today) : null;
+  return note === null ? null : <span className="text-caption text-fg-2">{note}</span>;
+}
+
 function Kpis({ data }: { data: Overview }) {
+  const { data: meta } = useMeta();
+
   const nw = data.netWorth;
   const safe = data.safeToSpend;
   const month = data.monthSpending;
   const debt = data.debt;
-  const paceBps = month.budget && month.budget > 0 ? (ratioBasisPoints(month.spent, month.budget) ?? 0) : 0;
-  const markerBps = month.budget && month.paceTarget !== null ? (ratioBasisPoints(month.paceTarget, month.budget) ?? 0) : null;
-  const paceText =
-    month.paceStatus === 'no_budget'
-      ? 'No budget set for this month'
-      : month.paceStatus === 'over'
-        ? `Over budget by ${formatMoney(subCents(month.spent, month.budget ?? month.spent))}`
-        : month.paceStatus === 'over_pace'
-          ? `Ahead of pace by ${formatMoney(subCents(month.spent, month.paceTarget ?? month.spent))}`
-          : 'On pace for the month';
+  const showPace = month.budget !== null && month.coverage.status === 'complete' && month.paceStatus !== 'unknown';
+  const bar = monthPaceBar(month);
+  const paceText = monthPaceText(month);
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <KpiCard
@@ -67,7 +87,8 @@ function Kpis({ data }: { data: Overview }) {
         value={<AnimatedMoney cents={nw.net} />}
         footer={
           <div className="flex flex-col gap-1">
-            <span>{nw.change30d === null ? 'No 30-day history yet' : <><Money cents={nw.change30d} signed tone="change" /> in 30 days</>}</span>
+            <ChangeText change={nw.change} period="in 30 days" missing="No balances to compare over 30 days" tone={(amount) => (amount > 0 ? 'text-positive' : amount < 0 ? 'text-negative' : '')} />
+            <RecordedNote recorded={nw.recorded} today={meta?.today} />
             <TotalNote total={nw.total} />
           </div>
         }
@@ -79,10 +100,18 @@ function Kpis({ data }: { data: Overview }) {
         value={safe.figure.cents === null ? <UnknownValue reason={safe.figure.explanation} className="text-section" /> : <AnimatedMoney cents={safe.figure.cents} />}
         footer={
           safe.nextPayday ? (
-            <span>
-              Until {formatWeekdayDate(safe.nextPayday)} · {safe.daysUntilPayday} day{safe.daysUntilPayday === 1 ? '' : 's'}
-              {safe.figure.status === 'stale' ? <span className="mt-1 block text-caption text-warning">Uses a stale balance</span> : null}
-            </span>
+            <div className="flex flex-col gap-1">
+              {safe.figure.cents === null ? (
+                <span className="text-caption text-fg-2">{safe.figure.explanation}</span>
+              ) : (
+                <span>
+                  Until {formatWeekdayDate(safe.nextPayday)} · {safe.daysUntilPayday} day{safe.daysUntilPayday === 1 ? '' : 's'}
+                </span>
+              )}
+              {/* The caveat carries the cash date whenever the cash isn't today's. */}
+              {safe.figure.cents !== null && safe.caveat ? <span className="text-caption text-fg-2">{safe.caveat}</span> : null}
+              {safe.figure.cents !== null && safe.reserve?.gap ? <span className="text-caption text-fg-3">Emergency reserve: {formatMoney(safe.reserve.gap)} short of target</span> : null}
+            </div>
           ) : (
             'Payday not detected yet'
           )
@@ -92,14 +121,31 @@ function Kpis({ data }: { data: Overview }) {
         title={`Spent in ${formatMonthKeyLong(month.month).split(' ')[0] ?? ''}`}
         valueLabel="month-to-date spending"
         info={<span>Spending excludes transfers, card payments and loan principal. Refunds reduce their category. Includes {formatMoney(month.pendingIncluded)} pending. The marker shows today’s pace: fixed bills as paid, everything else spread evenly over the month.</span>}
-        value={<AnimatedMoney cents={month.spent} />}
+        value={month.spent === null ? <UnknownValue reason={month.coverage.note} className="text-section" /> : <AnimatedMoney cents={month.spent} />}
         footer={
           <div className="flex flex-col gap-2">
-            <span>{month.budget === null ? 'No budget' : <>of <Money cents={month.budget} /> budget</>}</span>
-            {month.budget !== null ? <ProgressBar valueBps={paceBps} markerBps={markerBps} tone={month.paceStatus === 'over' ? 'negative' : month.paceStatus === 'over_pace' ? 'warning' : 'accent'} label="Month-to-date spending against budget" /> : null}
+            <span>
+              {month.budget !== null && month.budgetedSpent !== null && month.budgetedSpent !== month.spent ? (
+                <>
+                  <Money cents={month.budgetedSpent} tone="plain" /> in budgeted categories,{' '}
+                </>
+              ) : null}
+              {month.budget === null ? (
+                'No budget'
+              ) : month.available !== null && month.available !== month.budget ? (
+                <>
+                  of <Money cents={month.available} /> available (<Money cents={month.budget} tone="plain" /> budget {month.available > month.budget ? 'plus' : 'minus'} rollover)
+                </>
+              ) : (
+                <>
+                  of <Money cents={month.budget} /> budget
+                </>
+              )}
+            </span>
+            {showPace && bar ? <ProgressBar valueBps={bar.valueBps} markerBps={bar.markerBps} tone={month.paceStatus === 'over' ? 'negative' : month.paceStatus === 'over_pace' ? 'warning' : 'accent'} label="Month-to-date spending against budget" /> : null}
             <span className={cn('flex items-center gap-1 text-caption', month.paceStatus === 'over' ? 'text-negative' : month.paceStatus === 'over_pace' ? 'text-warning' : 'text-fg-3')}>
               {month.paceStatus === 'over' || month.paceStatus === 'over_pace' ? <TriangleAlert className="size-3" aria-hidden /> : null}
-              {paceText}
+              <span>{paceText}</span>
             </span>
           </div>
         }
@@ -111,7 +157,8 @@ function Kpis({ data }: { data: Overview }) {
         value={<AnimatedMoney cents={debt.total.cents} />}
         footer={
           <div className="flex flex-col gap-1">
-            <span>{debt.changeThisMonth === null ? 'No prior month to compare' : <><Money cents={debt.changeThisMonth} signed tone="plain" className={debt.changeThisMonth < 0 ? 'text-positive' : debt.changeThisMonth > 0 ? 'text-negative' : ''} /> this month</>}</span>
+            <ChangeText change={debt.change} period="this month" missing="No balances recorded this month" tone={(amount) => (amount < 0 ? 'text-positive' : amount > 0 ? 'text-negative' : '')} />
+            <RecordedNote recorded={debt.recorded} today={meta?.today} />
             <TotalNote total={debt.total} />
           </div>
         }
@@ -171,6 +218,24 @@ function AttentionList({ items }: { items: readonly AttentionItem[] }) {
 
 const TIMELINE_ICON = { bill: Receipt, transfer: ArrowRight, payday: Wallet, giving: HandHeart, loan_payment: Landmark, card_payment: CreditCard, subscription: Receipt } as const;
 
+function Undated({ items }: { items: Overview['undated'] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-4 border-t border-border pt-4">
+      <p className="text-caption font-medium text-fg-3">Due date not set</p>
+      <ul className="mt-2 flex flex-col gap-2">
+        {items.map((item) => (
+          <li key={`${item.label}-${item.kind}`} className="flex items-center gap-3 text-body">
+            <span className="min-w-0 flex-1 truncate text-fg">{item.label}</span>
+            {item.paid ? <Badge tone="positive">Paid</Badge> : <span className="text-caption text-fg-2">{item.paid === null ? 'Can’t tell if paid' : 'No payment seen this month'}</span>}
+            {item.amount !== null ? <span className="tabular text-right">{item.approximate ? '~' : ''}{formatMoney(item.amount)}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Timeline({ events, today }: { events: readonly TimelineEvent[]; today: string }) {
   if (events.length === 0) return <EmptyState icon={CalendarClock} title="Nothing scheduled" body="No bills, transfers or paydays in the next 30 days. Add fixed commitments in Settings → Household." />;
   const days = [...new Set(events.map((e) => e.date))];
@@ -190,7 +255,7 @@ function Timeline({ events, today }: { events: readonly TimelineEvent[]; today: 
                       <Icon className="size-4" aria-hidden />
                     </span>
                     <span className={cn('min-w-0 flex-1 truncate', event.kind === 'payday' ? 'font-medium text-fg' : 'text-fg')}>{event.label}</span>
-                    {event.paid ? <Badge tone="positive">Paid</Badge> : null}
+                    {event.paid ? <Badge tone="positive">Paid</Badge> : event.paid === null ? <span className="text-caption text-fg-2">Can’t tell if paid</span> : null}
                     {event.amount !== null ? (
                       <span className={cn('tabular text-right', event.paid && 'line-through')}>
                         {event.kind === 'payday' ? <span className="text-positive">+{formatMoney(event.amount)}</span> : `${event.approximate ? '~' : ''}${formatMoney(event.amount)}`}
@@ -207,7 +272,8 @@ function Timeline({ events, today }: { events: readonly TimelineEvent[]; today: 
 }
 
 function CashFlowChart({ data }: { data: Overview['cashFlow'] }) {
-  const rows = data.map((m) => ({ month: m.month, income: m.income, spending: m.spending, net: m.net, irregular: m.irregularIncome }));
+  const rows = data.map((m) => ({ month: m.month, income: m.income, spending: m.spending, net: m.net, irregular: m.irregularIncome, note: m.coverage.note }));
+  const gapNote = data.every((m) => m.coverage.status === 'none') ? 'No transactions yet.' : monthGapNote(data);
   return (
     <div>
       <Legend
@@ -217,6 +283,7 @@ function CashFlowChart({ data }: { data: Overview['cashFlow'] }) {
           { label: 'Net', color: 'var(--series-net)', shape: 'line' },
         ]}
       />
+      {gapNote ? <p className="mt-2 text-caption text-fg-2">{gapNote}</p> : null}
       <div className="mt-4 h-[260px]" role="img" aria-label="Income, spending and net for the last 12 months">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} barGap={2}>
@@ -236,7 +303,7 @@ function CashFlowChart({ data }: { data: Overview['cashFlow'] }) {
                       { label: 'Spending', value: row.spending, color: 'var(--series-spending)' },
                       { label: 'Net', value: row.net, color: 'var(--series-net)' },
                     ]}
-                    {...(row.irregular > 0 ? { footer: `Includes ${formatMoney(row.irregular)} irregular income` } : {})}
+                    {...(row.note ? { footer: row.note } : row.irregular !== null && row.irregular > 0 ? { footer: `Includes ${formatMoney(row.irregular)} irregular income` } : {})}
                   />
                 );
               }}
@@ -251,8 +318,9 @@ function CashFlowChart({ data }: { data: Overview['cashFlow'] }) {
   );
 }
 
-function CategoryBars({ data }: { data: Overview['categorySpending'] }) {
+function CategoryBars({ data, coverage }: { data: Overview['categorySpending']; coverage: Overview['monthSpending']['coverage'] }) {
   const { get } = useCategoryLookup();
+  if (coverage.status === 'none') return <EmptyState icon={Receipt} title="This month’s spending is unknown" body={coverage.note ?? 'No transactions cover this month.'} />;
   if (data.length === 0) return <EmptyState icon={Receipt} title="No spending yet this month" body="Category totals appear as transactions post." />;
   const rows = data.slice(0, 8);
   const max = rows[0]?.cents ?? cents(1);
@@ -336,6 +404,7 @@ export function OverviewPage() {
               <CardHeader title="Next 30 days" description="Bills, transfers and paydays" />
               <CardBody>
                 <Timeline events={query.data.timeline} today={meta.data?.today ?? ''} />
+                <Undated items={query.data.undated} />
               </CardBody>
             </Card>
           </div>
@@ -349,7 +418,8 @@ export function OverviewPage() {
             <Card className="lg:col-span-4">
               <CardHeader title="Spending by category" description="This month, refunds subtracted" />
               <CardBody>
-                <CategoryBars data={query.data.categorySpending} />
+                <CategoryBars data={query.data.categorySpending} coverage={query.data.monthSpending.coverage} />
+                {query.data.monthSpending.coverage.status === 'partial' ? <CoverageNote coverage={query.data.monthSpending.coverage} className="mt-3" /> : null}
               </CardBody>
             </Card>
           </div>

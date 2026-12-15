@@ -8,16 +8,17 @@ interface Toast {
   message: string;
 }
 
-const ToastContext = createContext<{ notify: (tone: Toast['tone'], message: string) => void } | null>(null);
+/** `durationMs` keeps a toast up longer than the default, e.g. until a page reload it announces. */
+const ToastContext = createContext<{ notify: (tone: Toast['tone'], message: string, durationMs?: number) => void } | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const dismiss = useCallback((id: number) => setToasts((list) => list.filter((t) => t.id !== id)), []);
   const notify = useCallback(
-    (tone: Toast['tone'], message: string) => {
+    (tone: Toast['tone'], message: string, durationMs?: number) => {
       const id = Date.now() + Math.random();
       setToasts((list) => [...list.slice(-2), { id, tone, message }]);
-      window.setTimeout(() => dismiss(id), tone === 'error' ? 7000 : 3500);
+      window.setTimeout(() => dismiss(id), durationMs ?? (tone === 'error' ? 7000 : 3500));
     },
     [dismiss],
   );

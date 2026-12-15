@@ -1,10 +1,9 @@
 /**
  * HTTP API. Handlers are thin: validate with Zod, call a service, return a DTO.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z, ZodError } from 'zod';
@@ -34,7 +33,7 @@ import {
   type Meta,
 } from '@shared/schemas/api';
 import { zHouseholdConfig } from '@shared/schemas/household';
-import { openDatabase, type DatabaseHandle } from './db/client';
+import type { DatabaseHandle } from './db/client';
 import { getSetting, listInstitutions, setSetting } from './db/repo';
 import * as t from './db/schema';
 import { commitImport, listBatches, listMappings, previewImport, saveMapping, undoImport } from './import/importService';
@@ -50,10 +49,11 @@ import { budgetsResponse, copyLastMonth, upsertBudget } from './services/budgets
 import { debtResponse, runPayoff } from './services/debt';
 import * as goals from './services/goals';
 import { readHouseholdFile, storeHousehold } from './services/household';
-import { applyMerchantRules, loadLedger, reclassify, type Ledger } from './services/ledger';
+import { applyMerchantRules, loadLedger, reclassify, reclassifyOnRulesChange, type Ledger } from './services/ledger';
 import { overview } from './services/overview';
 import { decideRecurring, recurringResponse } from './services/recurring';
 import { cashFlowResponse, givingResponse, investmentsResponse, netWorthResponse } from './services/reports';
+import { RestoreError, RestoreRolledBackError, restoreBackup } from './services/restore';
 import { reviewMarkdown, saveReview, weeklyReview } from './services/review';
 import { exportAccountsCsv, exportJson, exportTransactionsCsv } from './services/settings';
 import * as transactions from './services/transactions';
@@ -71,7 +71,7 @@ export interface AppContext {
 
 class HttpError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 503,
+    readonly status: 400 | 404 | 409 | 500 | 503,
     message: string,
   ) {
     super(message);
@@ -347,7 +347,7 @@ export function createApp(ctx: AppContext): Hono {
   /* Import */
   api.post('/import/preview', async (c) => {
     const input = await readJson(c, zImportPreviewRequest);
-    const { parsed: _parsed, hashes: _hashes, ...preview } = previewImport(db(), input);
+    const { parsed: _parsed, hashes: _hashes, ...preview } = previewImport(db(), input, ctx.clock.today());
     return c.json(preview);
   });
   api.post('/import/commit', async (c) => {
@@ -488,28 +488,25 @@ export function createApp(ctx: AppContext): Hono {
   });
   api.post('/restore', async (c) => {
     const bytes = Buffer.from(await c.req.arrayBuffer());
-    if (bytes.length < 100 || bytes.subarray(0, 16).toString('latin1') !== 'SQLite format 3\u0000') throw new HttpError(400, 'That file is not a SQLite backup.');
-    const probe = new Database(bytes);
     try {
-      const tables = new Set((probe.prepare("select name from sqlite_master where type = 'table'").all() as Array<{ name: string }>).map((r) => r.name));
-      for (const required of ['accounts', 'transactions', 'account_balances', 'settings']) {
-        if (!tables.has(required)) throw new HttpError(400, `The backup is missing the "${required}" table.`);
+      const { handle, safetyCopy } = restoreBackup(ctx.handle, bytes);
+      ctx.handle = handle;
+      // The data is already restored: a failure from here on must not be reported as a failed restore.
+      try {
+        reclassifyOnRulesChange(ctx.handle.db, ctx.clock.today());
+      } catch (error) {
+        log.warn(`Restored, but applying the current matching rules failed: ${error instanceof Error ? error.message : String(error)}`);
+        return c.json({ ok: true, safetyCopy, warning: 'The backup was restored, but updating its transfer matches and paycheck flags failed. They will be updated on the next import or sync.' });
       }
-    } finally {
-      probe.close();
+      return c.json({ ok: true, safetyCopy });
+    } catch (error) {
+      if (error instanceof RestoreRolledBackError) {
+        ctx.handle = error.handle;
+        throw new HttpError(500, error.message);
+      }
+      if (error instanceof RestoreError) throw new HttpError(400, error.message);
+      throw error;
     }
-    if (ctx.handle.path === ':memory:') throw new HttpError(400, 'Restore is not available for in-memory databases.');
-    const path = ctx.handle.path;
-    const safety = `${path}.before-restore-${Date.now()}`;
-    writeFileSync(safety, ctx.handle.sqlite.serialize());
-    ctx.handle.sqlite.close();
-    for (const suffix of ['-wal', '-shm']) {
-      const extra = `${path}${suffix}`;
-      if (existsSync(extra)) writeFileSync(extra, '');
-    }
-    writeFileSync(path, bytes);
-    ctx.handle = openDatabase(path);
-    return c.json({ ok: true, safetyCopy: safety });
   });
 
   app.route('/api', api);

@@ -30,27 +30,51 @@ Decisions made where the brief was ambiguous, with the reasoning. Grouped by are
 ## Provenance and staleness
 
 - Linked balances use the provider’s figure as-is (`asOf` = sync date). Pending transactions never alter a stored balance (invariant 7); they **do** count as month-to-date spending, and the KPI says how much is pending.
+- **A rough monthly snapshot is the goal** (decided 2026-12-15). A balance counts as current for 31 days by default, linked or manual (Settings → Staleness; previously 3 and 30). Anything not from today still says when it is from: linked and imported balances show “Linked · as of Nov 20”, manual ones “Manual · as of …”, Overview totals “Balances from … to …”, and Net Worth changes “to Nov 23”. Older than the cutoff, a balance is stale. Saved settings are kept; only the defaults changed.
 - Stale values are included in totals but counted (“includes 1 stale”); unknowns are excluded and counted.
 - A derived figure is unknown if any input is unknown and stale if any input is stale.
 - Change columns on Net Worth show “—” when the current value was recorded before the comparison window (a 61-day-old manual balance has no meaningful 1-month change).
 - Demo “linked” accounts carry `source: plaid` (so they show no badge, like real linked accounts) under a `demo` institution.
 
+## Missing and old transactions
+
+A month without data must never look like a month without spending.
+
+- **Coverage.** Each account has a window of dates its transactions cover. Linked: from the institution's first transaction to its last successful sync. Imported: the dates the file covers, which default to its first and last transaction and can be changed in the import preview. They can be widened, never narrowed: dates that would leave out some of the file's own transactions are widened to include them. They never reach past today, even when the file lists a scheduled payment dated later. Older imports without recorded dates use the span of every account imported from the same file at the same time.
+- **Display rule** (checking, savings, cash, cards and lines together). *Complete*: show everything. *Partial*: show amounts with their limit, but no pace or comparison, and no verdict except **over**: when the spending already seen is more than what's available (the budget plus any rollover), it is over (only a refund in the days not covered could change that). Overview, the Budgets page and the weekly review all compare with what's available, and the weekly review labels such an overage “in the dates covered”. Overview's month verdict uses the same budget lines as the Budgets page: it adds up the budgets shown there and compares them only with spending in those budgeted categories, so spending with no budget never makes the month “over” or “ahead of pace”. The Budgets page header and the weekly review do the same: they show spending in budgeted categories against the budget, and the total for all categories beside it when it differs. *None*: Unknown, with the reason. Amounts are `null` in the API, never 0. A covered period with no transactions is a real `$0.00`.
+- A **rollover budget** whose earlier months aren't fully covered has an unknown amount available and no verdict, because unseen spending must not look unspent.
+- A window that ends within 3 days of today counts as current (the normal wait between syncs). This is fixed and separate from the balance cutoff, though the Overview alert “Transactions stop at …” stays low priority until the transactions are more than the cutoff (31 days by default) behind, then becomes high priority: a month-old balance is still roughly right, but a month of missing transactions would read as a month of no spending. A month whose transactions stop partway still shows its spending as a number, labelled with the dates it covers, with no pace and no verdict except a proven overage.
+- **Gaps**: days inside a window that no sync or import covers are missing data. Stretches that touch or overlap are continuous. A period containing a gap is partial and its note names the days; periods on either side keep their own status.
+  - CSV and OFX files cover their first to last transaction by default, so quiet days between two monthly files read as a gap. Set *Covers from* and *Covers through* to the statement dates to close it; importing the same file again with wider dates works too. Covered dates can widen a file's own dates, never narrow them, and can't run past today. Dates an earlier import of the account already covers are not recorded again.
+  - A manual account and the linked account that replaced it are joined even when their dates don't meet, with the days between them as a gap.
+  - A recurring bill isn't called late, stopped or new on the strength of days nobody saw.
+- **A newly opened account** makes earlier months partial, because the app can't tell a new account from missing history. Add an *Originated* date under the account's terms to say it was new. After a merge the date moves to the linked account and still applies to the combined history. Retired accounts aren't missing later months.
+- "Given in full" and a payment that was seen are shown even when coverage is partial: more data can't undo them.
+- **Changes over time** compare only balances recorded on both sides of the start date. An old balance carried forward is an unknown change, not zero, and a newly added account is not a gain. Charts end at the last recorded balance. A linked account's changes, on Overview and in the Net Worth table, continue from the balances of the manual copy it replaced.
+- Accounts that are and stay at $0 are no evidence about the rest: re-checking only them gives no change, no fresher date and no longer chart line.
+- **Paydays** follow the usual rhythm when the last paycheck landed a day or so off (a bank holiday). Two in a row on a new day move the schedule.
+- **Payments**: not seeing a payment means "unpaid" only if the paying account is covered for the whole payment window; otherwise the app says it can't tell.
+- A **derived** figure is as certain as its weakest input and as old as its oldest.
+- **After linking an account**, its manual copy counts only up to the bank's first transaction. Nothing is deleted, and "Not the same account" restores it.
+
 ## Accounting rules
 
-- **Transfers**: a matched pair/group, or any transaction in a transfer category (Transfer, Card payment, Loan payment), is neither income nor spending. Auto-matching requires opposite signs, different own accounts, totals equal to the cent, dates within 5 days, and **every leg** looking like a transfer (transfer category or transfer-like text). The stricter “every leg” rule was added after a test showed a same-amount grocery purchase could pair with a loan credit. One-to-many groups are searched up to 4 counterparts in one account. Manual matching (Transactions → select → Match as transfer) requires legs that net to exactly $0.00.
+- **Transfers**: a matched pair/group, or any transaction in a transfer category (Transfer, Card payment, Loan payment), is neither income nor spending. Auto-matching requires opposite signs, different own accounts, totals equal to the cent, dates within 5 days, and **every leg** looking like a transfer (transfer category or transfer-like text). The stricter “every leg” rule was added after a test showed a same-amount grocery purchase could pair with a loan credit. One-to-many groups are searched up to 4 counterparts in one account. Manual matching (Transactions → select → Match as transfer) requires legs that net to exactly $0.00. Unmatching records the legs as *not a transfer pair*; automatic matching never pairs them again, and matching them by hand clears that. The pair is remembered by the bank's transaction id or the imported file row, not the app's row id, so it holds after undoing an import and importing the same file again. A transaction entered by hand, or a split part, has neither, so its rejection lasts only as long as that row and is deleted with it (re-splitting, unsplitting, undoing the import). Automatic rules run after every sync and import, and at startup only once after the rules change.
 - **Loan payments**: the cash-side debit is a transfer; interest appears as an *Interest & fees* expense when the servicer reports it (linked loans post an interest charge). For manual loans the split is unknown, so nothing is invented.
 - **Uncategorized** outflows count as spending (so totals are never understated); uncategorized inflows are *not* treated as income.
 - **Splits**: children must sum exactly to the parent (checked in the UI and the API); reporting uses the children, balances use the parent.
-- **Paycheck recognition**: payroll-pattern deposits within one day where the fixed leg equals the configured split ($1,750.00 → savings) and the remainder leg is within ±15% of the expected remainder (allows raises/benefit changes). Payroll deposits that aren’t part of a recognized paycheck are **irregular** and excluded from typical income. Next payday = last recognized paycheck + 14 days × n, the first date **strictly after today**.
+- **Paycheck recognition**: payroll-pattern deposits within three days of each other (banks split them around holidays) where the fixed leg equals the configured split ($1,750.00 → savings) and the remainder leg is within ±15% of the expected remainder (allows raises/benefit changes). Payroll deposits that aren’t part of a recognized paycheck are **irregular** and excluded from typical income. A flag the user set or cleared is never recomputed. Flags that existed before the app recorded who set them are kept as the user’s, but listed on Overview (“irregular-income flags to check”) until each one is kept or marked as regular income, since some may have been automatic. Next payday = the last recognized paycheck’s scheduled date + 14 days × n, the first date **strictly after today**. The scheduled date is the paycheck’s own date, unless it landed a day or so off the usual rhythm (a holiday or weekend), in which case it is the usual date; two in a row on a new day move the schedule (see *Paydays* above).
 - **Manual → linked merge**: on link, an account whose last 4 and side match a manual account supersedes it immediately (excluded from totals), its manual terms move to the linked account, and a prompt offers *Retire manual copy* or *Not the same account*.
 - **Margin**: negative brokerage cash is margin, already inside brokerage equity. Net worth always uses the account balance; the gross view splits it into gross holdings + a margin liability with the same net. Margin is **excluded from the Debt KPI** (with the amount in its tooltip) and shown as a debt card only in the gross view.
 - **Crypto** never counts toward cash, Safe to spend or the emergency reserve.
 
 ## Safe to spend
 
-`cash in Safe-to-spend accounts − unpaid obligations due from today until (not including) next payday − sinking-fund reserves accrued to date − the emergency-reserve shortfall`.
+`cash in Safe-to-spend accounts − unpaid obligations due from today until (not including) next payday − planned sinking-fund set-asides to date`.
 
-- **Emergency reserve**: the brief says “minus the emergency reserve target”. Subtracting the full target from checking + savings would double-count money already sitting in the dedicated Emergency Fund account, so only the **unfunded part** (target − dedicated reserve balances) is held back. The hover math shows both numbers. A Settings switch turns this line off.
+Whenever the cash balance isn't from today, the note says so (“Cash as of Nov 23. Spending since then isn’t included.”), adding “older than the staleness setting” once any cash balance is past its own setting (linked or manual). When the cash is old, or the cash accounts' transactions don't reach today, it is **still a number**, dated by the oldest cash balance ("Cash as of Nov 23") and as certain as its weakest input. A note says what it can't account for: spending since that date isn't included, and bills that can't be confirmed as paid are still subtracted, so it errs low rather than high. Chosen on 2026-12-15 over showing Unknown, because with imported data that would be most days.
+
+- **Emergency reserve**: the gap between the target and the dedicated reserve accounts is shown beside the figure and **never subtracted**. Changed on purpose: subtracting it turned healthy cash into a large negative number that read as overdrawn. A Settings switch hides the line.
 - Obligations come from fixed commitments, giving gifts and card payment due dates. An occurrence counts as paid when a matching outflow appears within 10 days before its due date.
 - **A monthly commitment with no known due day** (e.g. a loan or utility bill) is counted as owed this month until a matching payment appears — conservative.
 - Card payment amount: the planned promo payment for a promo card; the statement balance for a card paid in full; otherwise the minimum.
@@ -59,16 +83,16 @@ Decisions made where the brief was ambiguous, with the reasoning. Grouped by are
 
 ## Essential expenses and goals
 
-- Essential monthly = essential fixed commitments at their monthly equivalent (rent, loan payments, giving, utilities, monthly insurance reserve) + the 3-full-month average of essential variable categories not already covered by a commitment (groceries, transportation, health). Giving is treated as essential because it is a non-negotiable priority.
+- Essential monthly = essential fixed commitments at their monthly equivalent (rent, loan payments, giving, utilities, monthly insurance reserve) + the average of essential variable categories not already covered by a commitment (groceries, transportation, health). Giving is treated as essential because it is a non-negotiable priority.
 - Emergency target = 2 × essential monthly; “strong” = 4 ×.
-- Sinking funds without a linked account are assumed set aside in cash at the monthly accrual (target ÷ months from cycle start to due date); that accrued amount is held back from Safe to spend.
+- Sinking funds without a linked account show a *plan*, labelled “Assumed, not verified”, never “On track”. Their planned amount is treated as set aside in cash at the monthly accrual (target ÷ months from cycle start to due date); that accrued amount is held back from Safe to spend.
 - Goal pace for account-backed goals = change over the last 90 days ÷ 3.
 
 ## Promo tracker
 
 - Due dates counted are those **strictly after today** and on/before expiry. A due date that is today is not counted (if unpaid, the required payment is slightly higher — the safe direction). The worked example (today 2026-12-13, due on the 3rd, ends 2027-10-08) gives 10 payments and $880.00/month, as tested.
 - When only the card total is known, the promo portion is **inferred** as the balance minus purchases since the last statement (or the last 30 days), capped at original transfer + fee, and shown with a dotted underline and explanation.
-- Status uses the **effective paydown** = recent average payment − recent average new purchases (last 3 full months after the promo started), because under the CARD Act payments above the minimum generally go to the higher-APR purchase balance first. *On track*: projected balance at expiry is $0; *At risk*: shortfall ≤ one required payment; *Will miss*: larger shortfall; *Expired* after the end date.
+- Status uses the **effective paydown** = recent average payment − recent average new purchases (up to 3 fully covered months after the promo started; fewer than 2 gives no verdict), because under the CARD Act payments above the minimum generally go to the higher-APR purchase balance first. *On track*: projected balance at expiry is $0; *At risk*: shortfall ≤ one required payment; *Will miss*: larger shortfall; *Expired* after the end date.
 - **Unknown due day**: a due day taken from an assumption is recorded with confidence *inferred*, and the UI flags it.
 
 ## Debt planner
@@ -76,7 +100,7 @@ Decisions made where the brief was ambiguous, with the reasoning. Grouped by are
 - Constant monthly budget (sum of minimums + extra); a paid-off debt’s minimum rolls to the next target. Avalanche = highest current rate first; snowball = smallest balance first; custom = your order. Rates are re-evaluated monthly, so a promo balance jumps to its post-promo rate after expiry.
 - Unknown post-promo APR: the planner uses an explicit **assumed 24.99%** (editable, labelled as an assumption) and never shows it as the real rate. A promo card is split into “(promo)” and “(purchases)” balances; the purchase APR, if unknown, uses the same assumption.
 - A rate **conflict** is modelled at the **higher** of the conflicting rates (conservative) and labelled.
-- Cards paid in full (no interest charges and at least two payments in the last 100 days) and margin are excluded from the planner, with reasons listed.
+- Cards paid in full (no interest charges and at least two payments in the last 100 days) and margin are excluded from the planner, with reasons listed. If a debt is left out because information is missing, results are labelled “Included debts paid off”, never “Debt-free”.
 
 ## Recurring
 
@@ -93,6 +117,7 @@ Decisions made where the brief was ambiguous, with the reasoning. Grouped by are
 - The review week ends on the most recent week-end day **including today** (Sunday for a Monday start). On a Saturday this is the previous full week, as specified.
 - “Typical week” = **average** of the 8 prior weeks (irregular income excluded). A median was misleading with biweekly pay (half the weeks have $0 income).
 - Detailed variant is suggested when spending differs from typical by ≥25%, any balance moves ≥$1,000, debt moves ≥$500, or a high-severity item (re-link, promo off pace) exists. All thresholds are in Settings.
+- **Debt change** in the weekly review counts a debt with no balance recorded since the start of the week as unchanged while its balance is within the staleness cutoff (31 days by default), and names it with its date (“carried forward”). A debt last recorded at $0 is taken to still be $0. If no debt was updated this week, the change is $0.00 with every debt listed as carried forward, not unknown. If any debt that owes something is older than the cutoff, the change is unknown and those debts are named.
 - Next actions are the top three attention items (with fallbacks); checking all three completes the review and saves balances as next week’s baseline.
 
 ## Giving
@@ -125,7 +150,8 @@ A ChatGPT dashboard export (`schemaVersion` 1, USD, dated today or earlier) can 
 - **Holdings** are replaced per account when the file lists any. An account that now lists none keeps what it had, with a warning.
 - **Older files** (dated before the newest one imported) only add missing transactions and balance history.
 - **Undo** is newest-first, because each file is compared against what the one before it wrote. It puts a value back only if it is still the one the import wrote.
-- Recurring costs, investment trades, notes and the file's date coverage are not imported.
+- **Date coverage**: each account counts as covered from its first to its last transaction in the file, widened to the file's `dataCoverage` dates for the accounts it lists. If a file leaves days that neither it nor the app covers, the preview warns, and those days show as missing once it's imported.
+- Recurring costs, investment trades and notes are not imported.
 
 ## UI
 

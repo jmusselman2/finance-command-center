@@ -42,6 +42,7 @@ export function sinkingFunds(db: Db, ledger: Ledger): Array<SinkingFundStatus & 
 
 export function budgetsResponse(db: Db, ledger: Ledger, month: MonthKey): BudgetsResponse {
   const spending = spendingByMonth(ledger);
+  const coverage = ledger.coverage.month(month);
   const entries = budgetEntries(db);
   const expenseCategoryIds = [...ledger.categories.values()].filter((c) => c.treatment === 'expense').map((c) => c.id);
   const monthSpending = spending.get(month);
@@ -50,7 +51,7 @@ export function budgetsResponse(db: Db, ledger: Ledger, month: MonthKey): Budget
   );
   if ((monthSpending?.get('uncategorized') ?? 0) !== 0) categoryIds.push('uncategorized');
   const fixedCategoryIds = new Set<string>(['interest-fees', ...ledger.commitments.filter((c) => c.cadence === 'monthly' && c.categoryId !== null).map((c) => c.categoryId ?? '')]);
-  const lines = computeBudgetLines({ month, today: ledger.today, categoryIds, budgets: entries, spending, fixedCategoryIds });
+  const lines = computeBudgetLines({ month, today: ledger.today, categoryIds, budgets: entries, spending, statusOf: (key) => ledger.coverage.month(key).status, fixedCategoryIds });
   const { year, month: m, day } = parts(ledger.today);
   const isCurrentMonth = monthKey(ledger.today) === month;
   const budgeted = lines.filter((l) => l.budget !== null);
@@ -72,14 +73,18 @@ export function budgetsResponse(db: Db, ledger: Ledger, month: MonthKey): Budget
   const [ky, km] = month.split('-').map(Number) as [number, number];
   return {
     month,
+    coverage,
     isCurrentMonth,
     dayOfMonth: isCurrentMonth ? day : daysInMonth(ky, km),
     daysInMonth: isCurrentMonth ? daysInMonth(year, m) : daysInMonth(ky, km),
     lines,
     totals: {
       budget: sumCents(budgeted.map((l) => l.budget ?? cents(0))),
-      spent: sumCents(lines.map((l) => l.spent)),
-      available: sumCents(budgeted.map((l) => l.available ?? cents(0))),
+      spent: coverage.status === 'none' ? null : sumCents(lines.map((l) => l.spent ?? cents(0))),
+      // What the budget is measured against: spending with no budget can't put a month over.
+      budgetedSpent: coverage.status === 'none' ? null : sumCents(budgeted.map((l) => l.spent ?? cents(0))),
+      // One unknown rollover makes the total unknown; counting it as $0 would understate it.
+      available: budgeted.some((l) => l.available === null) ? null : sumCents(budgeted.map((l) => l.available ?? cents(0))),
     },
     sinkingFunds: funds,
     hasPreviousMonthBudgets: entries.some((e) => e.month === addMonthsToKey(month, -1)),

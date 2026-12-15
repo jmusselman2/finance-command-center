@@ -1,7 +1,7 @@
 import { Scale } from 'lucide-react';
 import { useState } from 'react';
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from 'recharts';
-import { formatLongDate } from '@shared/dates/calendar';
+import { formatLongDate, formatMonthShort, formatShortDate, fromDayNumber, monthKey, toDayNumber, type CalendarDate } from '@shared/dates/calendar';
 import { negCents, cents } from '@shared/money/cents';
 import type { NetWorthResponse } from '@shared/schemas/api';
 import { axisMoney, ChartTooltipBox, Legend } from '../components/chart';
@@ -25,9 +25,20 @@ const GROUPS = [
 
 const GROUP_LABEL: Record<string, string> = Object.fromEntries<string>([...GROUPS.map((g): [string, string] => [g.key, g.label]), ['margin', 'Margin']]);
 
+function pointNote(point: NetWorthResponse['series'][number]): string {
+  return [
+    point.unknownCount > 0 ? `Excludes ${point.unknownCount} unknown balance${point.unknownCount === 1 ? '' : 's'}` : '',
+    point.untrackedCount > 0 ? `${point.untrackedCount} account${point.untrackedCount === 1 ? '' : 's'} not tracked yet` : '',
+  ]
+    .filter((part) => part !== '')
+    .join('. ');
+}
+
 function Chart({ data }: { data: NetWorthResponse }) {
+  const untracked = data.series.some((p) => p.untrackedCount > 0);
+  const spansMonths = data.series.length >= 4 && data.series.every((p, i) => i === 0 || monthKey(p.date) !== monthKey(data.series[i - 1]?.date ?? p.date));
   const rows = data.series.map((p) => {
-    const row: Record<string, number | string> = { date: p.date, net: p.net };
+    const row: Record<string, number | string> = { day: toDayNumber(p.date), net: p.net };
     for (const g of GROUPS) row[g.key] = g.side === 'asset' ? (p.groups[g.key] ?? 0) : negCents(p.groups[g.key] ?? cents(0));
     return row;
   });
@@ -39,18 +50,29 @@ function Chart({ data }: { data: NetWorthResponse }) {
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} stackOffset="sign">
             <CartesianGrid vertical={false} />
-            <XAxis dataKey="date" tickFormatter={(d: string) => `${d.slice(5, 7)}/${d.slice(2, 4)}`} tickLine={false} axisLine={false} minTickGap={24} />
+            {/* A real time scale: points are recorded on uneven dates, and even spacing would distort the slope. */}
+            <XAxis
+              dataKey="day"
+              type="number"
+              scale="linear"
+              domain={['dataMin', 'dataMax']}
+              ticks={rows.map((row) => Number(row['day']))}
+              tickFormatter={(day: number) => (spansMonths ? formatMonthShort(monthKey(fromDayNumber(day))) : formatShortDate(fromDayNumber(day)))}
+              tickLine={false}
+              axisLine={false}
+              minTickGap={24}
+            />
             <YAxis tickFormatter={axisMoney} tickLine={false} axisLine={false} width={64} />
             <ChartTooltip
               content={({ active, payload, label }) => {
                 if (!active || !payload?.length) return null;
-                const point = data.series.find((p) => p.date === label);
+                const point = data.series.find((p) => toDayNumber(p.date) === Number(label));
                 if (!point) return null;
                 return (
                   <ChartTooltipBox
                     title={formatLongDate(point.date)}
                     rows={[{ label: 'Assets', value: point.assets }, { label: 'Liabilities', value: point.liabilities }, { label: 'Net worth', value: point.net, color: 'var(--series-net)' }]}
-                    {...(point.unknownCount > 0 ? { footer: `Excludes ${point.unknownCount} unknown balance${point.unknownCount === 1 ? '' : 's'}` } : {})}
+                    {...(pointNote(point) ? { footer: pointNote(point) } : {})}
                   />
                 );
               }}
@@ -62,15 +84,21 @@ function Chart({ data }: { data: NetWorthResponse }) {
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+      {untracked ? <p className="mt-2 text-caption text-fg-2">Some accounts were added later. Part of the rise or fall is accounts being added, not money gained or lost.</p> : null}
       {data.mode === 'gross' ? <p className="mt-2 text-caption text-fg-3">History is shown net of margin; holdings history isn’t stored. Net worth is identical in both views.</p> : null}
     </div>
   );
 }
 
-function ChangeCell({ value, side }: { value: NetWorthResponse['rows'][number]['change1m']; side: 'asset' | 'liability' }) {
+function ChangeCell({ value, side, end }: { value: NetWorthResponse['rows'][number]['change1m']; side: 'asset' | 'liability'; end: CalendarDate | null }) {
   if (value === null) return <span className="text-fg-3">—</span>;
   const good = side === 'asset' ? value > 0 : value < 0;
-  return <Money cents={value} signed tone="plain" className={value === 0 ? 'text-fg-3' : good ? 'text-positive' : 'text-negative'} />;
+  return (
+    <span>
+      <Money cents={value} signed tone="plain" className={value === 0 ? 'text-fg-3' : good ? 'text-positive' : 'text-negative'} />
+      {end ? <span className="block text-caption whitespace-nowrap text-fg-2">to {formatShortDate(end)}</span> : null}
+    </span>
+  );
 }
 
 export function NetWorthPage() {
@@ -142,9 +170,9 @@ export function NetWorthPage() {
                           <td className="py-2 pr-4 text-fg">{row.label}</td>
                           <td className="py-2 text-fg-2">{GROUP_LABEL[row.group] ?? row.group}</td>
                           <td className="py-2 text-right"><FigureValue figure={row.figure} tone="plain" /></td>
-                          <td className="py-2 text-right"><ChangeCell value={row.change1m} side={side} /></td>
-                          <td className="py-2 text-right"><ChangeCell value={row.change3m} side={side} /></td>
-                          <td className="py-2 text-right"><ChangeCell value={row.change1y} side={side} /></td>
+                          <td className="py-2 text-right"><ChangeCell value={row.change1m} side={side} end={row.changesEnd} /></td>
+                          <td className="py-2 text-right"><ChangeCell value={row.change3m} side={side} end={row.changesEnd} /></td>
+                          <td className="py-2 text-right"><ChangeCell value={row.change1y} side={side} end={row.changesEnd} /></td>
                         </tr>
                       ))}
                   </tbody>

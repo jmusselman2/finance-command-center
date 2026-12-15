@@ -3,8 +3,9 @@ import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Toolt
 import { formatMonthKeyLong, formatShortDate } from '@shared/dates/calendar';
 import { formatMoney } from '@shared/money/cents';
 import { formatPercentFromBasisPoints } from '@shared/money/rates';
-import { axisMoney, axisMonth, ChartTooltipBox, Legend } from '../components/chart';
-import { Money } from '../components/money';
+import type { GivingResponse } from '@shared/schemas/api';
+import { axisMoney, axisMonth, ChartTooltipBox, Legend, monthGapNote } from '../components/chart';
+import { KnownMoney, Money } from '../components/money';
 import { PageHeader } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Card, CardBody, CardHeader } from '../components/ui/card';
@@ -13,6 +14,7 @@ import { api, useApi } from '../lib/api';
 export function GivingPage() {
   const query = useApi(['giving'], api.giving);
   const data = query.data;
+  const thisMonth = data?.months[data.months.length - 1];
   return (
     <>
       <PageHeader title="Giving" description={data ? `${data.recipient} · ${formatMoney(data.monthlyCommitment)} each month, a fixed priority` : ' '} />
@@ -22,7 +24,11 @@ export function GivingPage() {
         <Card>
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         </Card>
-      ) : data.months.every((m) => m.primary === 0 && m.other === 0) ? (
+      ) : data.yearToDate === null && data.months.every((m) => m.coverage.status === 'none') ? (
+        <Card>
+          <EmptyState icon={HandHeart} title="Giving is unknown" body="No transactions cover the last 12 months. Link an account or import a file to see your gifts." />
+        </Card>
+      ) : data.months.every((m) => (m.primary ?? 0) === 0 && (m.other ?? 0) === 0) ? (
         <Card>
           <EmptyState icon={HandHeart} title="No giving recorded yet" body="Gifts categorized as Giving appear here once transactions arrive." />
         </Card>
@@ -32,27 +38,45 @@ export function GivingPage() {
             <Card className="p-6">
               <p className="text-body text-fg-2">This month</p>
               <p className="mt-2 text-section font-semibold text-fg">
-                {data.thisMonthStatus === 'complete' ? 'Given in full' : data.thisMonthStatus === 'partial' ? 'Partly given' : 'Not yet given'}
+                {{ complete: 'Given in full', partial: 'Partly given', not_yet: 'Not yet given', unknown: 'Unknown' }[data.thisMonthStatus]}
               </p>
               <p className="mt-1 text-caption text-fg-3">
-                <Money cents={data.months[data.months.length - 1]?.primary ?? data.monthlyCommitment} tone="plain" /> of <Money cents={data.monthlyCommitment} tone="plain" />
+                {thisMonth?.primary == null ? (
+                  thisMonth?.coverage.note
+                ) : (
+                  <>
+                    <Money cents={thisMonth.primary} tone="plain" /> of <Money cents={data.monthlyCommitment} tone="plain" />
+                    {thisMonth.coverage.note ? ` · ${thisMonth.coverage.note}` : ''}
+                  </>
+                )}
               </p>
             </Card>
             <Card className="p-6">
-              <p className="text-body text-fg-2">Year to date</p>
-              <Money cents={data.yearToDate} tone="plain" className="mt-2 block text-section font-semibold text-fg" />
+              <p className="text-body text-fg-2">{data.yearLabel}</p>
+              <KnownMoney cents={data.yearToDate} reason="No transactions cover this year." tone="plain" className="mt-2 block text-section font-semibold text-fg" />
               <p className="mt-1 text-caption text-fg-3">
-                Commitment to date <Money cents={data.yearToDateCommitted} tone="plain" />
+                {data.compared === null ? (
+                  'No fully covered month to compare with your commitment'
+                ) : data.yearLabel === 'Year to date' ? (
+                  <>
+                    Commitment to date <Money cents={data.compared.committed} tone="plain" />
+                  </>
+                ) : (
+                  <>
+                    Full months only ({data.compared.label}): <Money cents={data.compared.given} tone="plain" /> of <Money cents={data.compared.committed} tone="plain" /> committed
+                  </>
+                )}
               </p>
             </Card>
             <Card className="p-6">
               <p className="text-body text-fg-2">Share of income</p>
               <p className="mt-2 text-section font-semibold text-fg tabular">{data.percentOfNet === null ? 'Unknown' : `${formatPercentFromBasisPoints(data.percentOfNet)} of net`}</p>
+              {data.yearLabel === 'Year to date' ? null : <p className="text-caption text-fg-2">{data.yearLabel}</p>}
               <p className="mt-1 text-caption text-fg-3">{data.grossIncomeKnown && data.percentOfGross !== null ? `${formatPercentFromBasisPoints(data.percentOfGross)} of gross` : 'Gross income not recorded, so % of gross is unknown'}</p>
             </Card>
           </div>
           <Card>
-            <CardHeader title="Monthly giving" description="Against the monthly commitment" />
+            <CardHeader title="Monthly giving" description={['Against the monthly commitment.', monthGapNote(data.months)].filter((x) => x !== null).join(' ')} />
             <CardBody>
               <Legend items={[{ label: data.recipient, color: 'var(--cat-9)' }, { label: 'Other giving', color: 'var(--cat-12)' }, { label: 'Commitment', color: 'var(--fg-3)', shape: 'line' }]} />
               <div className="mt-4 h-[240px]" role="img" aria-label="Monthly giving compared with the commitment">
@@ -68,9 +92,10 @@ export function GivingPage() {
                           <ChartTooltipBox
                             title={formatMonthKeyLong(String(label))}
                             rows={[
-                              { label: data.recipient, value: Number((payload[0]?.payload as { primary: number }).primary), color: 'var(--cat-9)' },
-                              { label: 'Other giving', value: Number((payload[0]?.payload as { other: number }).other), color: 'var(--cat-12)' },
+                              { label: data.recipient, value: (payload[0]?.payload as GivingResponse['months'][number]).primary, color: 'var(--cat-9)' },
+                              { label: 'Other giving', value: (payload[0]?.payload as GivingResponse['months'][number]).other, color: 'var(--cat-12)' },
                             ]}
+                            footer={(payload[0]?.payload as GivingResponse['months'][number]).coverage.note}
                           />
                         ) : null
                       }

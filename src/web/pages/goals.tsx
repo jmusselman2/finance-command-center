@@ -24,6 +24,7 @@ const STATUS = {
   behind: { label: 'Behind', tone: 'warning' },
   complete: { label: 'Complete', tone: 'positive' },
   needs_target: { label: 'Needs a target', tone: 'neutral' },
+  assumed: { label: 'Assumed, not verified', tone: 'warning' },
   unknown: { label: 'Unknown', tone: 'neutral' },
 } as const;
 
@@ -139,11 +140,11 @@ function GoalCard({ goal, onEdit }: { goal: GoalDto; onEdit: () => void }) {
           {goal.kind === 'debt_payoff' ? 'left to pay' : <>of <FigureValue figure={goal.target} badge="none" /></>}
         </span>
       </div>
-      <ProgressBar className="mt-3" valueBps={goal.progressBps ?? 0} label={`${goal.name} progress`} tone={goal.status === 'behind' ? 'warning' : 'accent'} />
+      {goal.progressBps === null ? null : <ProgressBar className="mt-3" valueBps={goal.progressBps} label={`${goal.name} progress`} tone={goal.status === 'behind' ? 'warning' : 'accent'} />}
       <p className="mt-2 text-body text-fg-2">{goal.statusDetail}</p>
       <dl className="mt-4 flex flex-col">
         {goal.requiredMonthly !== null ? <StatRow label="Needed per month" value={<Money cents={goal.requiredMonthly} tone="plain" />} /> : null}
-        {goal.currentPace !== null ? <StatRow label={goal.kind === 'debt_payoff' ? 'Recent paydown per month' : 'Current pace per month'} value={<Money cents={goal.currentPace} tone="plain" />} /> : null}
+        {goal.currentPace !== null ? <StatRow label={goal.kind === 'debt_payoff' ? 'Recent paydown per month' : goal.kind === 'sinking_fund' ? 'Planned per month' : 'Current pace per month'} value={<Money cents={goal.currentPace} tone="plain" />} /> : null}
         {goal.projectedCompletion ? <StatRow label={goal.kind === 'sinking_fund' ? 'Due' : 'Projected completion'} value={<span className="tabular">{goal.projectedCompletion}</span>} /> : null}
         {goal.strongTarget !== null ? <StatRow label="Strong (4 months)" value={<Money cents={goal.strongTarget} tone="plain" />} /> : null}
       </dl>

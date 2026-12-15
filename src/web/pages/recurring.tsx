@@ -38,7 +38,13 @@ function ItemRow({ item }: { item: RecurringItem }) {
         </div>
       </div>
       <div className="text-body text-fg-2">
-        {item.stopped ? `Last charged ${formatShortDate(item.lastDate)}` : item.nextExpected ? `Next ~${formatShortDate(item.nextExpected)}` : `Last ${formatShortDate(item.lastDate)}`}
+        {item.stopped || item.nextExpected === null
+          ? `Last charged ${formatShortDate(item.lastDate)}`
+          : item.nextStatus === 'upcoming'
+            ? `Next ~${formatShortDate(item.nextExpected)}`
+            : item.nextStatus === 'late'
+              ? `Expected ~${formatShortDate(item.nextExpected)}, not seen yet`
+              : `Last charged ${formatShortDate(item.lastDate)}. No data since`}
       </div>
       <div className="flex justify-between md:block md:text-right">
         <span className="text-caption text-fg-3 md:hidden">Per charge</span>
@@ -52,7 +58,10 @@ function ItemRow({ item }: { item: RecurringItem }) {
       </div>
       <div className="flex justify-between md:block md:text-right">
         <span className="text-caption text-fg-3 md:hidden">Per year</span>
-        <Money cents={item.annualized} tone="plain" className={cn('text-body', item.stopped ? 'text-fg-3' : 'font-medium text-fg')} />
+        <span>
+          <Money cents={item.annualized} tone="plain" className={cn('text-body', item.stopped ? 'text-fg-3' : 'font-medium text-fg')} />
+          {item.annualizedSince ? <span className="block text-caption text-fg-2">since {formatShortDate(item.annualizedSince)} only</span> : null}
+        </span>
       </div>
       <div className="flex justify-end gap-2">
         {item.status !== 'confirmed' ? (
@@ -96,6 +105,12 @@ function Section({ title, description, items }: { title: string; description: st
   );
 }
 
+/** Two charges are needed to see a cadence, so short history hides the slower ones. */
+function historyLimit(days: number): string | null {
+  const hidden = days < 91 ? 'Quarterly, twice-yearly and yearly' : days < 182 ? 'Twice-yearly and yearly' : days < 365 ? 'Yearly' : null;
+  return hidden && days > 0 ? `Based on ${days} days of history. ${hidden} charges can’t be detected yet.` : null;
+}
+
 export function RecurringPage() {
   const query = useApi(['recurring'], api.recurring);
   const data = query.data;
@@ -128,6 +143,7 @@ export function RecurringPage() {
         </Card>
       ) : (
         <div className="flex flex-col gap-6">
+          {historyLimit(data.historyDays) ? <p className="rounded-md border border-border bg-info-soft px-4 py-3 text-body text-fg">{historyLimit(data.historyDays)}</p> : null}
           <Section title="Needs review" description={`${review.length} detected item${review.length === 1 ? '' : 's'}`} items={review} />
           <Section title="Confirmed" description={`Annualized ${formatMoney(data.annualizedConfirmed)}. Usage-based and on/off items use the last 12 months of actual charges.`} items={confirmed} />
           <Section title="Dismissed" description="Not counted in totals" items={dismissed} />

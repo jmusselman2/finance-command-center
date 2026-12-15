@@ -71,9 +71,11 @@ export function demoConfigFor(base: HouseholdConfig, today: CalendarDate): House
     if (debt.promo) {
       debt.promo.expiresOn = promoExpiry;
       debt.promo.startedOn = promoStart;
+      // The demo card was opened for this transfer, so months before it aren't missing card data.
+      debt.terms.push({ key: 'origination_date', date: promoStart, source: 'manual', confidence: 'user_confirmed', label: 'Card opened' });
     }
     for (const term of debt.terms) {
-      if (term.key === 'origination_date') term.date = loanStart;
+      if (term.key === 'origination_date' && !debt.promo) term.date = loanStart;
       if (term.key === 'maturity_date' && term.date) term.date = addDays(addMonths(loanStart, 24), 7);
     }
   }
@@ -149,7 +151,7 @@ export function seedDemo(db: Db, options: { today: CalendarDate; nowIso: string;
   for (let d = lastPayday; d >= start; d = addDays(d, -14)) paydays.push(d);
 
   const promoStart = config.debts.find((x) => x.promo)?.promo?.startedOn ?? addMonths(today, -3);
-  const loanStart = config.debts.flatMap((x) => x.terms).find((x) => x.key === 'origination_date')?.date ?? addMonths(today, -5);
+  const loanStart = config.debts.filter((x) => !x.promo).flatMap((x) => x.terms).find((x) => x.key === 'origination_date')?.date ?? addMonths(today, -5);
   const tunewaveIncrease = addMonths(today, -3);
   const meetCloudStart = addMonths(today, -2);
   const onOffModelWorks = [1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1];

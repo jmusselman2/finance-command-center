@@ -1,16 +1,18 @@
 import { monthKey, type MonthKey } from '../dates/calendar';
 import { addCents, cents, maxCents, ratioBasisPoints, subCents, sumCents, type Cents } from '../money/cents';
 import type { ClassifiedTransaction } from './classification';
+import type { RangeCoverage } from './coverage';
 import type { DomainCategory } from './types';
 
 export interface MonthCashFlow {
   month: MonthKey;
-  /** All income, including irregular deposits (they are real money that month). */
-  income: Cents;
-  irregularIncome: Cents;
-  /** Net spending (refunds subtracted), excluding transfers. */
-  spending: Cents;
-  net: Cents;
+  coverage: RangeCoverage;
+  /** All income, including irregular deposits (they are real money that month). Null = no data. */
+  income: Cents | null;
+  irregularIncome: Cents | null;
+  /** Net spending (refunds subtracted), excluding transfers. Null = no data. */
+  spending: Cents | null;
+  net: Cents | null;
   byGroup: Record<string, Cents>;
   byCategory: Record<string, Cents>;
 }
@@ -19,22 +21,17 @@ export function monthlyCashFlow(
   rows: readonly ClassifiedTransaction[],
   categoriesById: ReadonlyMap<string, DomainCategory>,
   months: readonly MonthKey[],
+  coverageOf: (month: MonthKey) => RangeCoverage,
 ): MonthCashFlow[] {
-  const byMonth = new Map<MonthKey, MonthCashFlow>();
-  for (const month of months) {
-    byMonth.set(month, {
-      month,
-      income: cents(0),
-      irregularIncome: cents(0),
-      spending: cents(0),
-      net: cents(0),
-      byGroup: {},
-      byCategory: {},
-    });
-  }
+  const result = months.map((month) => {
+    const byGroup: Record<string, Cents> = {};
+    const byCategory: Record<string, Cents> = {};
+    return { month, coverage: coverageOf(month), income: cents(0), irregularIncome: cents(0), spending: cents(0), byGroup, byCategory };
+  });
+  const byMonth = new Map(result.map((entry) => [entry.month, entry]));
   for (const row of rows) {
     const entry = byMonth.get(monthKey(row.txn.date));
-    if (!entry) continue;
+    if (!entry || entry.coverage.status === 'none') continue;
     if (row.treatment === 'income') {
       entry.income = addCents(entry.income, row.income);
       if (row.txn.irregular) entry.irregularIncome = addCents(entry.irregularIncome, row.income);
@@ -48,8 +45,9 @@ export function monthlyCashFlow(
       entry.byCategory[categoryKey] = addCents(entry.byCategory[categoryKey] ?? cents(0), row.spending);
     }
   }
-  for (const entry of byMonth.values()) entry.net = subCents(entry.income, entry.spending);
-  return months.map((m) => byMonth.get(m)).filter((m): m is MonthCashFlow => m !== undefined);
+  return result.map((entry) =>
+    entry.coverage.status === 'none' ? { ...entry, income: null, irregularIncome: null, spending: null, net: null } : { ...entry, net: subCents(entry.income, entry.spending) },
+  );
 }
 
 export interface SankeyNode {
@@ -74,6 +72,8 @@ export function buildSankey(args: {
   spendingByGroup: Record<string, Cents>;
   giving: Cents;
   debtPayments: Cents;
+  /** Part of the month is missing, so the balancing flow can't be called savings. */
+  partial: boolean;
 }): { nodes: SankeyNode[]; links: SankeyLink[]; drawnFromSavings: Cents; saved: Cents } {
   const nodes: SankeyNode[] = [];
   const links: SankeyLink[] = [];
@@ -96,12 +96,12 @@ export function buildSankey(args: {
   const hub = add({ name: 'Available', kind: 'hub', groupName: null });
   if (args.regularIncome > 0) links.push({ source: add({ name: 'Paychecks & interest', kind: 'source', groupName: null }), target: hub, value: args.regularIncome });
   if (args.irregularIncome > 0) links.push({ source: add({ name: 'Irregular income', kind: 'source', groupName: null }), target: hub, value: args.irregularIncome });
-  if (drawnFromSavings > 0) links.push({ source: add({ name: 'From savings', kind: 'source', groupName: null }), target: hub, value: drawnFromSavings });
+  if (drawnFromSavings > 0) links.push({ source: add({ name: args.partial ? 'More out than in so far' : 'From savings', kind: 'source', groupName: null }), target: hub, value: drawnFromSavings });
   for (const [group, value] of groups.sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0))) {
     links.push({ source: hub, target: add({ name: group, kind: 'spending', groupName: group === 'Other spending' ? null : group }), value });
   }
   if (args.giving > 0) links.push({ source: hub, target: add({ name: 'Giving', kind: 'giving', groupName: 'Giving' }), value: args.giving });
   if (args.debtPayments > 0) links.push({ source: hub, target: add({ name: 'Debt payments', kind: 'debt', groupName: null }), value: args.debtPayments });
-  if (saved > 0) links.push({ source: hub, target: add({ name: 'Saved', kind: 'saved', groupName: null }), value: saved });
+  if (saved > 0) links.push({ source: hub, target: add({ name: args.partial ? 'Left over so far' : 'Saved', kind: 'saved', groupName: null }), value: saved });
   return { nodes, links, drawnFromSavings, saved };
 }

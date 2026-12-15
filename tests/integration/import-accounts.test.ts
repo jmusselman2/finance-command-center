@@ -67,7 +67,7 @@ describe('import idempotency', () => {
     const second = commitImport(db, request, TODAY, NOW_ISO);
     expect(second.added).toBe(0);
     expect(second.duplicates).toBe(4);
-    expect(previewImport(db, request).newCount).toBe(0);
+    expect(previewImport(db, request, TODAY).newCount).toBe(0);
     expect(db.select().from(t.transactions).where(eq(t.transactions.accountId, accountId)).all()).toHaveLength(4);
     expect(undoImport(db, first.batchId ?? '', NOW_ISO)).toBe(4);
     expect(db.select().from(t.transactions).where(eq(t.transactions.accountId, accountId)).all()).toHaveLength(0);

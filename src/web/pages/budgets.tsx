@@ -1,10 +1,10 @@
 import { ChevronLeft, ChevronRight, Copy, PiggyBank, Repeat2 } from 'lucide-react';
 import { useState } from 'react';
 import { addMonthsToKey, formatLongDate, formatMonthKeyLong } from '@shared/dates/calendar';
-import { absCents, centsToDecimalString, formatMoney, ratioBasisPoints, tryParseMoney } from '@shared/money/cents';
+import { absCents, cents, centsToDecimalString, formatMoney, ratioBasisPoints, tryParseMoney } from '@shared/money/cents';
 import type { BudgetLineDto, BudgetsResponse } from '@shared/schemas/api';
 import { categoryColor, CategoryChip, useCategoryLookup } from '../components/category';
-import { Money } from '../components/money';
+import { CoverageNote, KnownMoney, Money, UnknownValue } from '../components/money';
 import { PageHeader } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Badge } from '../components/ui/badge';
@@ -46,6 +46,8 @@ function BudgetAmount({ line, month }: { line: BudgetLineDto; month: string }) {
   );
 }
 
+const averageLabel = (months: number) => (months === 6 || months === 0 ? '6-month avg' : `${months}-month avg`);
+
 function statusBadge(line: BudgetLineDto) {
   switch (line.status) {
     case 'over':
@@ -58,6 +60,8 @@ function statusBadge(line: BudgetLineDto) {
       return <Badge tone="neutral">Under</Badge>;
     case 'no_budget':
       return <Badge tone="outline">No budget</Badge>;
+    case 'unknown':
+      return <Badge tone="neutral">Pace unknown</Badge>;
   }
 }
 
@@ -66,7 +70,8 @@ function BudgetRow({ line, data }: { line: BudgetLineDto; data: BudgetsResponse 
   const { notify } = useToast();
   const category = get(line.categoryId);
   const rollover = useAction((value: boolean) => send('/api/budgets', 'PUT', { month: data.month, categoryId: line.categoryId, amount: line.budget === null ? null : centsToDecimalString(line.budget), rollover: value }), { onError: (e) => notify('error', e.message) });
-  const used = line.available !== null && line.available > 0 ? (ratioBasisPoints(line.spent, line.available) ?? 0) : line.spent > 0 && line.budget !== null ? 10000 : 0;
+  const spent = line.spent ?? cents(0);
+  const used = line.available !== null && line.available > 0 ? (ratioBasisPoints(spent, line.available) ?? 0) : spent > 0 && line.budget !== null ? 10000 : 0;
   const marker = data.isCurrentMonth && line.paceTarget !== null ? Math.round((data.dayOfMonth / data.daysInMonth) * 10000) : null;
   return (
     <li className="grid grid-cols-1 gap-3 border-t border-border py-4 first:border-t-0 lg:grid-cols-[minmax(264px,1.2fr)_minmax(220px,2fr)_104px_104px_184px] lg:items-center lg:gap-6">
@@ -77,24 +82,25 @@ function BudgetRow({ line, data }: { line: BudgetLineDto; data: BudgetsResponse 
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2 text-body">
           <span>
-            <Money cents={line.spent} className="font-medium" />
+            <KnownMoney cents={line.spent} reason={data.coverage.note} className="font-medium" />
             <span className="text-fg-3"> of </span>
-            {line.available === null ? <span className="text-fg-3">no budget</span> : <Money cents={line.available} tone="plain" className="text-fg-2" />}
+            {line.budget === null ? <span className="text-fg-3">no budget</span> : <KnownMoney cents={line.available} reason="Rollover unknown: an earlier month isn’t fully covered by transactions." tone="plain" className="text-fg-2" />}
           </span>
           {line.remaining !== null ? (
             <span className={cn('text-caption tabular', line.remaining < 0 ? 'text-negative' : 'text-fg-3')}>{line.remaining < 0 ? `${formatMoney(absCents(line.remaining))} over` : `${formatMoney(line.remaining)} left`}</span>
           ) : null}
         </div>
-        {line.budget !== null ? <ProgressBar valueBps={used} markerBps={marker} color={categoryColor(category)} label={`${category?.name ?? 'Category'} spending against budget`} /> : <div className="h-2" />}
-        {line.carriedIn !== 0 ? <span className="text-caption text-fg-3">Includes {formatMoney(line.carriedIn, { signed: true })} rolled over from last month</span> : null}
+        {line.budget !== null && line.status !== 'unknown' ? <ProgressBar valueBps={used} markerBps={marker} color={categoryColor(category)} label={`${category?.name ?? 'Category'} spending against budget`} /> : <div className="h-2" />}
+        {line.carriedIn === null ? <span className="text-caption text-fg-2">Rollover unknown: an earlier month isn’t fully covered by transactions.</span> : null}
+        {line.carriedIn !== null && line.carriedIn !== 0 ? <span className="text-caption text-fg-3">Includes {formatMoney(line.carriedIn, { signed: true })} rolled over from last month</span> : null}
       </div>
       <div className="flex items-center justify-between lg:block lg:text-right">
-        <span className="text-caption text-fg-3 lg:hidden">6-month avg</span>
-        {line.sixMonthAverage === null ? <span className="text-body text-fg-3">—</span> : <Money cents={line.sixMonthAverage} tone="plain" className="text-body text-fg-2" />}
+        <span className="text-caption text-fg-3 lg:hidden">{averageLabel(line.averageMonths)}</span>
+        {line.sixMonthAverage === null ? <UnknownValue reason="No fully covered month to average." className="text-body" /> : <Money cents={line.sixMonthAverage} tone="plain" className="text-body text-fg-2" />}
       </div>
       <div className="flex items-center justify-between lg:block lg:text-right">
         <span className="text-caption text-fg-3 lg:hidden">Last month</span>
-        <Money cents={line.lastMonth} tone="plain" className="text-body text-fg-2" />
+        <KnownMoney cents={line.lastMonth} reason="Last month isn’t fully covered by transactions." tone="plain" className="text-body text-fg-2" />
       </div>
       <div className="flex items-center justify-between gap-3 lg:justify-end">
         {line.categoryId === 'uncategorized' ? (
@@ -166,13 +172,20 @@ export function BudgetsPage() {
                   'No budgets set for this month'
                 ) : (
                 <span>
-                  Spent <Money cents={data.totals.spent} tone="plain" className="text-fg" /> of <Money cents={data.totals.available} tone="plain" className="text-fg" /> available
+                  Spent <KnownMoney cents={data.totals.budgetedSpent} reason={data.coverage.note} tone="plain" className="text-fg" /> of <KnownMoney cents={data.totals.available} reason="Rollover unknown: an earlier month isn’t fully covered by transactions." tone="plain" className="text-fg" /> available
+                  {data.totals.spent !== null && data.totals.spent !== data.totals.budgetedSpent ? (
+                    <>
+                      {' '}
+                      · <Money cents={data.totals.spent} tone="plain" /> in all categories
+                    </>
+                  ) : null}
                   {data.isCurrentMonth ? ` · day ${data.dayOfMonth} of ${data.daysInMonth}` : ''}
                 </span>
                 )
               }
             />
             <CardBody>
+              <CoverageNote coverage={data.coverage} className="mb-3" />
               {lines.length === 0 ? (
                 <EmptyState
                   icon={PiggyBank}
@@ -185,7 +198,7 @@ export function BudgetsPage() {
                   <div className="hidden grid-cols-[minmax(264px,1.2fr)_minmax(220px,2fr)_104px_104px_184px] gap-6 pb-2 text-caption font-medium text-fg-3 lg:grid">
                     <span>Category</span>
                     <span>Spent / available</span>
-                    <span className="text-right">6-month avg</span>
+                    <span className="text-right">{averageLabel(lines[0]?.averageMonths ?? 6)}</span>
                     <span className="text-right">Last month</span>
                     <span className="text-right">Budget</span>
                   </div>
@@ -214,20 +227,20 @@ export function BudgetsPage() {
                             <p className="text-body font-medium text-fg">{fund.name}</p>
                             <p className="text-caption text-fg-3">{fund.dueDate ? `Due ${formatLongDate(fund.dueDate)}` : 'Due date not set'}</p>
                           </div>
-                          {fund.target === null ? <Badge tone="warning">Needs target</Badge> : fund.onTrack === false ? <Badge tone="warning">Behind</Badge> : <Badge tone="positive">On track</Badge>}
+                          {fund.target === null ? <Badge tone="warning">Needs target</Badge> : fund.onTrack === null ? <Badge tone="warning">Assumed, not verified</Badge> : fund.onTrack ? <Badge tone="positive">On track</Badge> : <Badge tone="warning">Behind</Badge>}
                         </div>
                         {fund.target !== null ? (
                           <>
-                            <ProgressBar valueBps={pct} label={`${fund.name} funded`} />
+                            {fund.funded !== null ? <ProgressBar valueBps={pct} label={`${fund.name} funded`} /> : null}
                             <div className="flex justify-between text-body">
                               <span className="text-fg-2">
-                                {fund.funded === null ? 'Unknown' : formatMoney(fund.funded)} of {formatMoney(fund.target)}
+                                {fund.funded !== null ? `${formatMoney(fund.funded)} of ${formatMoney(fund.target)}` : fund.accruedToDate !== null ? `Plan: ${formatMoney(fund.accruedToDate)} of ${formatMoney(fund.target)} by now` : `Target ${formatMoney(fund.target)}`}
                               </span>
                               <span className="text-fg-3 tabular">{fund.monthlyAccrual !== null ? `${formatMoney(fund.monthlyAccrual)}/mo` : ''}</span>
                             </div>
                             <p className="text-caption text-fg-3">
-                              {fund.fundedSource === 'accrual' ? 'Assumed set aside in cash at the monthly rate; held back from Safe to spend.' : 'Held in a linked account.'}
-                              {fund.neededByDue !== null && fund.neededByDue > 0 ? ` ${formatMoney(fund.neededByDue)} still needed by the due date.` : ''}
+                              {fund.fundedSource === 'linked_account' ? 'Held in a linked account.' : fund.accruedToDate !== null ? 'Nothing shows this was set aside. The planned amount is still held back from Safe to spend.' : 'Set a due date to plan a monthly amount.'}
+                              {fund.neededByDue !== null && fund.neededByDue > 0 ? ` ${formatMoney(fund.neededByDue)} ${fund.funded === null ? 'more if the plan was followed.' : 'still needed by the due date.'}` : ''}
                             </p>
                           </>
                         ) : (

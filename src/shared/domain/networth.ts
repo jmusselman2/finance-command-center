@@ -5,7 +5,7 @@
  *     shows gross holdings as an asset and margin as a liability; both views give the same net.
  *  6. A manual account superseded by a linked account is excluded (never double-counted).
  */
-import { addDays, type CalendarDate } from '../dates/calendar';
+import { addDays, endOfMonth, monthKey, monthRange, monthStart, type CalendarDate } from '../dates/calendar';
 import { addCents, cents, subCents, type Cents } from '../money/cents';
 import type { Figure, Total } from '../schemas/primitives';
 import { sumFigures } from './provenance';
@@ -140,6 +140,7 @@ export interface SeriesPoint {
   liabilities: Cents;
   net: Cents;
   unknownCount: number;
+  untrackedCount: number;
 }
 
 /**
@@ -162,6 +163,7 @@ export function netWorthSeries(
     const first = list.reduce<CalendarDate | null>((m, p) => (m === null || p.date < m ? p.date : m), null);
     if (first) firstSnapshot.set(id, first);
   }
+  const funded = fundedAccountIds(snapshots);
   return dates.map((date) => {
     const groups: Record<SeriesGroup, Cents> = {
       cash: cents(0),
@@ -176,6 +178,7 @@ export function netWorthSeries(
     let assets = cents(0);
     let liabilities = cents(0);
     let unknownCount = 0;
+    let untrackedCount = 0;
     for (const account of accounts) {
       if (account.retiredAt !== null && account.retiredAt.slice(0, 10) <= date) continue;
       if (account.supersededByAccountId !== null) {
@@ -183,7 +186,10 @@ export function netWorthSeries(
         if (replacementStart && replacementStart <= date) continue;
       }
       const point = balanceAsOf(byAccount.get(account.id) ?? [], date);
-      if (!point) continue;
+      if (!point) {
+        if (isCounted(account) && funded.has(account.id) && !accounts.some((a) => a.supersededByAccountId === account.id && balanceAsOf(byAccount.get(a.id) ?? [], date))) untrackedCount += 1;
+        continue;
+      }
       if (point.amount === null) {
         unknownCount += 1;
         continue;
@@ -193,14 +199,28 @@ export function netWorthSeries(
       if (account.side === 'asset') assets = addCents(assets, point.amount);
       else liabilities = addCents(liabilities, point.amount);
     }
-    return { date, groups, assets, liabilities, net: subCents(assets, liabilities), unknownCount };
+    return { date, groups, assets, liabilities, net: subCents(assets, liabilities), unknownCount, untrackedCount };
   });
 }
 
-/** Change of one account's balance vs N days ago; null if no comparable snapshot. */
-export function changeSince(points: readonly SnapshotPoint[], today: CalendarDate, days: number, current: Cents | null): Cents | null {
-  if (current === null) return null;
-  const past = balanceAsOf(points, addDays(today, -days));
-  if (!past || past.amount === null) return null;
-  return subCents(current, past.amount);
+/** Accounts that held or owed something at some point. Always-empty ones can't move the total. */
+function fundedAccountIds(snapshots: readonly SnapshotPoint[]): Set<string> {
+  return new Set(snapshots.filter((s) => s.amount !== null && s.amount !== 0).map((s) => s.accountId));
+}
+
+/**
+ * Dates to plot: month ends up to the last recorded balance, which closes the line. With fewer
+ * than three month ends, every recorded date, so movement inside a month is visible.
+ */
+export function seriesDates(snapshots: readonly SnapshotPoint[], today: CalendarDate): CalendarDate[] {
+  const funded = fundedAccountIds(snapshots);
+  const recorded = [...new Set(snapshots.filter((s) => s.amount !== null && s.date <= today && funded.has(s.accountId)).map((s) => s.date))].sort();
+  const first = recorded[0];
+  const last = recorded[recorded.length - 1];
+  if (!first || !last) return [];
+  const earliest = endOfMonth(addDays(today, -540));
+  const monthEnds = monthRange(monthKey(earliest), monthKey(last))
+    .map((m) => endOfMonth(monthStart(m)))
+    .filter((date) => date >= first && date < last);
+  return monthEnds.length >= 3 ? [...monthEnds, last] : recorded;
 }

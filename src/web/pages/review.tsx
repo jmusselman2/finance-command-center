@@ -2,12 +2,12 @@ import { ArrowDownRight, ArrowUpRight, CalendarCheck, ClipboardCopy, FileText, L
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { formatLongDate, formatMonthKeyLong, formatShortDate } from '@shared/dates/calendar';
-import { formatWeekRange } from '@shared/domain/review';
+import { formatWeekRange, isNotUpdated } from '@shared/domain/review';
 import { formatMoney, ratioBasisPoints, subCents, type Cents } from '@shared/money/cents';
 import { formatPercentFromBasisPoints } from '@shared/money/rates';
 import type { WeeklyReview } from '@shared/schemas/api';
 import { CategoryChip } from '../components/category';
-import { FigureValue, Money, TotalNote } from '../components/money';
+import { CoverageNote, FigureValue, KnownMoney, Money, TotalNote } from '../components/money';
 import { PageHeader } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Badge } from '../components/ui/badge';
@@ -18,7 +18,16 @@ import { api, send, useAction, useApi, useMeta } from '../lib/api';
 import { cn } from '../lib/cn';
 import { useToast } from '../lib/toast';
 
-function VsTypical({ label, amount, typical, inverse }: { label: string; amount: Cents; typical: Cents | null; inverse?: boolean }) {
+function VsTypical({ label, amount, typical, coverage, inverse }: { label: string; amount: Cents | null; typical: Cents | null; coverage: WeeklyReview['coverage']; inverse?: boolean }) {
+  if (amount === null || coverage.status !== 'complete') {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-body text-fg-2">{label}</p>
+        <KnownMoney cents={amount} reason={coverage.note} className="text-section font-semibold text-fg" tone="plain" />
+        <CoverageNote coverage={coverage} />
+      </div>
+    );
+  }
   const change = typical === null ? null : subCents(amount, typical);
   const pct = typical !== null && typical > 0 && change !== null ? ratioBasisPoints(change, typical) : null;
   const good = change === null ? null : inverse ? change <= 0 : change >= 0;
@@ -128,10 +137,10 @@ export function ReviewPage() {
             </div>
           ) : null}
           <Card className="lg:col-span-8">
-            <CardHeader title="This week" description={`Money in and out vs. a typical week (average of the 8 weeks before, irregular income excluded). Transfers ${formatMoney(review.transfersOut)} and loan payments ${formatMoney(review.loanPayments)} are excluded from spending.`} />
+            <CardHeader title="This week" description={`Money in and out vs. a typical week (${review.typicalWeeks === 8 ? 'average of the 8 weeks before' : review.typicalOut === null ? 'needs 4 fully covered weeks' : `average of ${review.typicalWeeks} fully covered weeks before`}, irregular income excluded).${review.transfersOut !== null && review.loanPayments !== null ? ` Transfers ${formatMoney(review.transfersOut)} and loan payments ${formatMoney(review.loanPayments)} are excluded from spending.` : ''}`} />
             <CardBody className="grid grid-cols-1 gap-6 sm:grid-cols-3">
-              <VsTypical label="Money in" amount={review.moneyIn} typical={review.typicalIn} />
-              <VsTypical label="Spending" amount={review.moneyOut} typical={review.typicalOut} inverse />
+              <VsTypical label="Money in" amount={review.moneyIn} typical={review.typicalIn} coverage={review.coverage} />
+              <VsTypical label="Spending" amount={review.moneyOut} typical={review.typicalOut} coverage={review.coverage} inverse />
               <div className="flex flex-col gap-1">
                 <p className="text-body text-fg-2">Tracked net worth</p>
                 <Money cents={review.netWorth.cents} className="text-section font-semibold text-fg" tone="plain" />
@@ -149,7 +158,9 @@ export function ReviewPage() {
           <Card className="lg:col-span-4">
             <CardHeader title="Top spends" />
             <CardBody>
-              {review.topSpends.length === 0 ? (
+              {review.coverage.status === 'none' ? (
+                <p className="text-body text-fg-2">Unknown. {review.coverage.note}</p>
+              ) : review.topSpends.length === 0 ? (
                 <p className="text-body text-fg-2">No spending this week.</p>
               ) : (
                 <ul className="flex flex-col gap-3">
@@ -173,17 +184,25 @@ export function ReviewPage() {
             <CardHeader title={`Budget · ${formatMonthKeyLong(review.budget.month)}`} />
             <CardBody className="flex flex-col gap-3">
               <p className="text-body text-fg-2">
-                Spent <Money cents={review.budget.spent} tone="plain" className="font-medium text-fg" />
+                Spent <KnownMoney cents={review.budget.budget !== null ? review.budget.budgetedSpent : review.budget.spent} reason={review.budget.coverage.note} tone="plain" className="font-medium text-fg" />
                 {review.budget.budget !== null ? (
                   <>
                     {' '}
-                    of <Money cents={review.budget.budget} tone="plain" />
+                    of <Money cents={review.budget.budget} tone="plain" /> in budgeted categories
+                    {review.budget.spent !== null && review.budget.spent !== review.budget.budgetedSpent ? (
+                      <>
+                        {' '}
+                        (<Money cents={review.budget.spent} tone="plain" /> in all categories)
+                      </>
+                    ) : null}
                   </>
                 ) : (
                   ' (no budget set)'
                 )}
               </p>
-              {review.budget.overCategories.length === 0 ? (
+              {review.budget.coverage.status !== 'complete' ? <CoverageNote coverage={review.budget.coverage} /> : null}
+              {review.budget.coverage.status !== 'complete' && review.budget.overCategories.length > 0 ? <p className="text-caption text-fg-2">Over budget in the dates covered:</p> : null}
+              {review.budget.coverage.status !== 'complete' && review.budget.overCategories.length === 0 ? null : review.budget.budget === null ? null : review.budget.overCategories.length === 0 ? (
                 <Badge tone="positive" className="self-start">
                   No categories over budget
                 </Badge>
@@ -207,8 +226,9 @@ export function ReviewPage() {
               <Money cents={review.debt.total.cents} className="text-section font-semibold text-fg" tone="plain" />
               <TotalNote total={review.debt.total} />
               <p className="text-body text-fg-2">
-                {review.debt.change === null ? 'No baseline yet' : <><Money cents={review.debt.change} signed tone="plain" className={review.debt.change < 0 ? 'text-positive' : review.debt.change > 0 ? 'text-negative' : ''} /> since {review.lastReview ? 'the last review' : 'the start of the week'}</>}
+                {review.debt.tooOld.length > 0 ? `Change unknown: too old to carry forward: ${review.debt.tooOld.join(', ')}.` : review.debt.change === null ? 'Change unknown: no debt balance has been recorded on both dates.' : <><Money cents={review.debt.change} signed tone="plain" className={review.debt.change < 0 ? 'text-positive' : review.debt.change > 0 ? 'text-negative' : ''} /> since {review.lastReview ? 'the last review' : 'the start of the week'}</>}
               </p>
+              {review.debt.change !== null && review.debt.carriedForward.length > 0 ? <p className="text-caption text-fg-2">Counted as unchanged, not updated this week: {review.debt.carriedForward.join(', ')}.</p> : null}
               {review.debt.promo ? (
                 <p className="text-body text-fg-2">
                   Promo: <span className="font-medium text-fg">{review.debt.promo.status}</span>
@@ -222,7 +242,7 @@ export function ReviewPage() {
             <CardBody>
               <ul className="flex flex-col">
                 {review.balanceChanges
-                  .filter((b) => b.change === null || b.change !== 0)
+                  .filter((b) => !isNotUpdated(b) && b.change !== 0)
                   .map((b) => (
                     <li key={b.accountId} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 border-t border-border py-2 first:border-t-0 sm:grid-cols-[1fr_160px_120px]">
                       <span className="truncate text-body text-fg">
@@ -237,6 +257,9 @@ export function ReviewPage() {
                   ))}
                 {review.balanceChanges.every((b) => b.change === 0) ? <li className="text-body text-fg-2">No balances changed.</li> : null}
               </ul>
+              {review.balanceChanges.some(isNotUpdated) ? (
+                <p className="mt-3 border-t border-border pt-3 text-caption text-fg-2">Not updated since then, so any change is unknown: {review.balanceChanges.filter(isNotUpdated).map((b) => b.label).join(', ')}.</p>
+              ) : null}
             </CardBody>
           </Card>
           <Card className="lg:col-span-4">

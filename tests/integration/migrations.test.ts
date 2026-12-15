@@ -33,3 +33,28 @@ it('upgrading an older database keeps its rows and remembers which categories ca
   expect(Object.fromEntries(upgraded.db.select().from(t.transactions).all().map((r) => [r.id, r.fileCategoryId]))).toEqual({ 'from-file': 'dining', 'confirmed-in-file': 'dining', 'edited-here': null });
   upgraded.sqlite.close();
 });
+
+it('flags set before irregular_source existed count as the user’s', () => {
+  const source = resolve(ROOT_DIR, 'src/server/db/migrations');
+  const dir = mkdtempSync(join(tmpdir(), 'finance-migrate-'));
+  mkdirSync(join(dir, 'old/meta'), { recursive: true });
+  copyFileSync(join(source, '0000_init.sql'), join(dir, 'old/0000_init.sql'));
+  const journal = JSON.parse(readFileSync(join(source, 'meta/_journal.json'), 'utf8')) as { entries: unknown[] };
+  writeFileSync(join(dir, 'old/meta/_journal.json'), JSON.stringify({ ...journal, entries: journal.entries.slice(0, 1) }));
+  const path = join(dir, 'old.sqlite');
+  const old = new Database(path);
+  migrate(drizzle(old), { migrationsFolder: join(dir, 'old') });
+  old.exec(`insert into accounts (id, institution_name, name, type, role, side, is_manual, created_at, updated_at) values ('a','Bank','Checking','depository','checking','asset',1,'x','x');
+    insert into transactions (id, account_id, date, amount_cents, merchant_name, description, irregular, created_at, updated_at) values
+      ('flagged','a','2026-11-02',100,'Payroll','Payroll',1,'x','x'),
+      ('plain','a','2026-11-03',100,'Payroll','Payroll',0,'x','x');`);
+  old.close();
+
+  const upgraded = openDatabase(path);
+  expect(Object.fromEntries(upgraded.db.select().from(t.transactions).all().map((r) => [r.id, [r.irregularSource, r.irregularReviewPending]]))).toEqual({
+    flagged: ['user', true],
+    plain: [null, false],
+  });
+  expect(upgraded.sqlite.prepare("select name from sqlite_master where name = 'rejected_transfer_pairs'").get()).toBeTruthy();
+  upgraded.sqlite.close();
+});

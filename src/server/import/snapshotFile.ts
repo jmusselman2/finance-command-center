@@ -68,6 +68,10 @@ const zSnapshotFile = z.object({
   historicalSnapshots: z.array(z.object({ snapshotDate: zCalendarDate, accounts: z.array(zFileAccount) })).default([]),
   transactions: z.array(zFileTransaction),
   investmentHoldings: z.array(zFileHolding).default([]),
+  dataCoverage: z
+    .object({ startDate: zDateOrNull, endDate: zDateOrNull, transactionAccountIds: z.array(z.string()).default([]) })
+    .nullish()
+    .transform((v) => v ?? null),
 });
 
 export type SnapshotFile = z.infer<typeof zSnapshotFile>;

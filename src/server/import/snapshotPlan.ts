@@ -2,7 +2,8 @@
  * Works out everything a ChatGPT dashboard file would change, without writing. Preview shows the
  * plan and commit applies it. The rules are in docs/ASSUMPTIONS.md, under "Dashboard JSON import".
  */
-import { maxDate, minDate, type CalendarDate } from '@shared/dates/calendar';
+import { formatShortDate, maxDate, minDate, type CalendarDate } from '@shared/dates/calendar';
+import { coveredSpans, gapDays, windowFromSpans } from '@shared/domain/coverage';
 import { dollarsToCents, normalizeDecimalString } from '@shared/finance/rounding';
 import { cents, negCents, type Cents } from '@shared/money/cents';
 import type { Db } from '../db/client';
@@ -84,6 +85,8 @@ export interface AccountPlan {
   duplicates: number;
   categoryUpdates: CategoryUpdate[];
   holdings: HoldingWrite | null;
+  /** Set when the file accounts for days the app didn't have covered, or adds transactions. */
+  covers: { from: CalendarDate; through: CalendarDate } | null;
 }
 
 export interface SnapshotPlan {
@@ -248,6 +251,8 @@ export function planSnapshot(db: Db, file: SnapshotFile, today: CalendarDate): S
   const timesMatched = groupBy(matches.flatMap(({ match }) => ('row' in match ? [match.row.id] : [])), (id) => id);
   const seen: Seen = { balances: {}, terms: {} };
   let differing = 0;
+  /** Days → the accounts nothing covers on them. */
+  const newGaps = new Map<string, string[]>();
 
   const entries = matches.map(({ source, match }): SnapshotPlan['entries'][number] => {
     if ('skipReason' in match) return { source, plan: null, skipReason: match.skipReason };
@@ -315,9 +320,32 @@ export function planSnapshot(db: Db, file: SnapshotFile, today: CalendarDate): S
     const holdingWrite = older ? null : planHoldings(incomingHoldings, currentHoldings);
     if (!older && incomingHoldings.length === 0 && currentHoldings.length > 0) warnings.push(`The file lists no holdings for ${label}, so the app keeps the ones it has.`);
 
-    const plan: AccountPlan = { source, row, balance, history: newPoints, terms: termWrites, newTransactions, duplicates: items.length - newTransactions.length, categoryUpdates, holdings: holdingWrite };
+    /* Coverage */
+    const dates = items.map((i) => i.source.date).sort();
+    const stated = file.dataCoverage?.transactionAccountIds.includes(source.stableId) ? file.dataCoverage : null;
+    const from = [stated?.startDate, dates[0]].flatMap((x) => (x ? [x] : [])).reduce<CalendarDate | null>((a, b) => (a === null ? b : minDate(a, b)), null);
+    const through = [stated?.endDate, dates[dates.length - 1]].flatMap((x) => (x ? [x] : [])).reduce<CalendarDate | null>((a, b) => (a === null ? b : maxDate(a, b)), null);
+    const window = ledger.coverage.windows.get(row.id);
+    let covers: AccountPlan['covers'] = null;
+    if (from && through && from <= minDate(through, today)) {
+      const span = { from, through: minDate(through, today) };
+      if (newTransactions.length > 0 || !window || span.from < window.from || span.through > window.through || gapDays(window, span) > 0) covers = span;
+      const gaps = window ? (windowFromSpans([...coveredSpans(window), span])?.gaps ?? []) : [];
+      for (const gap of gaps) {
+        // What's left of a gap the app already shows isn't news.
+        if (window?.gaps?.some((g) => g.from <= gap.from && g.through >= gap.through)) continue;
+        const days = gap.from === gap.through ? formatShortDate(gap.from) : `${formatShortDate(gap.from)} to ${formatShortDate(gap.through)}`;
+        newGaps.set(days, [...(newGaps.get(days) ?? []), label]);
+      }
+    }
+
+    const plan: AccountPlan = { source, row, balance, history: newPoints, terms: termWrites, newTransactions, duplicates: items.length - newTransactions.length, categoryUpdates, holdings: holdingWrite, covers };
     return { source, plan, skipReason: null };
   });
+  for (const [days, labels] of newGaps) {
+    const who = labels.length === 1 ? labels[0] : `${labels.length} accounts`;
+    warnings.push(`Neither the app nor this file has transactions for ${days} (${who}). Those days will show as missing.`);
+  }
   if (differing > 0) warnings.push(`${plural(differing, 'transaction')} already in the app ${differing === 1 ? 'has' : 'have'} a different date or amount in the file. The app keeps what it has.`);
 
   const accounts = entries.flatMap((e) => (e.plan ? [e.plan] : []));
@@ -331,6 +359,6 @@ export function planSnapshot(db: Db, file: SnapshotFile, today: CalendarDate): S
     skippedAccountTransactions: unique.filter((x) => !x.pending && skipped.has(x.accountId)).length,
     warnings,
     seen,
-    hasChanges: accounts.some((a) => a.balance.write !== null || a.history.length > 0 || a.terms.length > 0 || a.newTransactions.length > 0 || a.categoryUpdates.length > 0 || a.holdings !== null),
+    hasChanges: accounts.some((a) => a.balance.write !== null || a.history.length > 0 || a.terms.length > 0 || a.newTransactions.length > 0 || a.categoryUpdates.length > 0 || a.holdings !== null || a.covers !== null),
   };
 }

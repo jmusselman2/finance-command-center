@@ -10,9 +10,11 @@ import {
   zCalendarDate,
   zCents,
   zConfidence,
+  zDataSpan,
   zFigure,
   zMonthKey,
   zProvenance,
+  zRangeCoverage,
   zRateFigure,
   zSide,
   zSource,
@@ -227,6 +229,8 @@ export const zTransactionRow = z.object({
   isSplitParent: z.boolean(),
   transferMatchId: z.string().nullable(),
   irregular: z.boolean(),
+  /** Flagged before this version tracked who set the flag: kept, but listed until reviewed. */
+  irregularReviewPending: z.boolean(),
   importBatchId: z.string().nullable(),
   unusual: z.boolean(),
   reviewedAt: z.string().nullable(),
@@ -244,6 +248,7 @@ export const zTransactionFilters = z.object({
   uncategorizedOnly: z.boolean().default(false),
   showTransfers: z.boolean().default(true),
   pendingOnly: z.boolean().default(false),
+  irregularReviewOnly: z.boolean().default(false),
 });
 export type TransactionFilters = z.infer<typeof zTransactionFilters>;
 
@@ -294,6 +299,8 @@ export const zAttentionItem = z.object({
     'stale_manual',
     'unknown_balance',
     'merge_account',
+    'data_gap',
+    'irregular_review',
   ]),
   severity: z.enum(['high', 'medium', 'low']),
   title: z.string(),
@@ -312,18 +319,23 @@ export const zSafeToSpend = z.object({
       label: z.string(),
       detail: z.string().nullable(),
       amount: zCents,
-      kind: z.enum(['cash', 'obligation', 'reserve', 'emergency', 'result']),
+      kind: z.enum(['cash', 'obligation', 'reserve', 'result']),
     }),
   ),
+  cashAsOf: zCalendarDate.nullable(),
+  /** What the figure can't account for because the data is old. */
+  caveat: z.string().nullable(),
+  reserve: z.object({ target: zCents.nullable(), held: zCents.nullable(), gap: zCents.nullable() }).nullable(),
 });
 export type SafeToSpend = z.infer<typeof zSafeToSpend>;
 
 export const zMonthCashFlow = z.object({
   month: zMonthKey,
-  income: zCents,
-  irregularIncome: zCents,
-  spending: zCents,
-  net: zCents,
+  coverage: zRangeCoverage,
+  income: zCents.nullable(),
+  irregularIncome: zCents.nullable(),
+  spending: zCents.nullable(),
+  net: zCents.nullable(),
   byGroup: z.record(z.string(), zCents),
   byCategory: z.record(z.string(), zCents),
 });
@@ -335,34 +347,57 @@ export const zTimelineEvent = z.object({
   label: z.string(),
   amount: zCents.nullable(),
   approximate: z.boolean(),
-  paid: z.boolean(),
+  /** Null = there is no data to tell. */
+  paid: z.boolean().nullable(),
 });
 export type TimelineEvent = z.infer<typeof zTimelineEvent>;
 
+/** Change between two dates, from accounts with a balance recorded on both sides. */
+export const zBalanceChange = z.object({
+  amount: zCents.nullable(),
+  from: zCalendarDate,
+  to: zCalendarDate.nullable(),
+  compared: z.number().int(),
+  leftOut: z.number().int(),
+});
+export type BalanceChangeDto = z.infer<typeof zBalanceChange>;
+
+/** When the balances behind a total were recorded, ignoring empty accounts. */
+export const zRecordedRange = z.object({ oldest: zCalendarDate, newest: zCalendarDate }).nullable();
+
 export const zOverview = z.object({
+  dataSpan: zDataSpan,
   netWorth: z.object({
     total: zTotal,
     liabilities: zTotal,
     assets: zTotal,
     net: zCents,
-    change30d: zCents.nullable(),
+    recorded: zRecordedRange,
+    change: zBalanceChange,
   }),
   safeToSpend: zSafeToSpend,
   monthSpending: z.object({
     month: zMonthKey,
-    spent: zCents,
+    coverage: zRangeCoverage,
+    spent: zCents.nullable(),
     pendingIncluded: zCents,
     budget: zCents.nullable(),
+    /** Spending in the categories that have a budget: what the budget is measured against. */
+    budgetedSpent: zCents.nullable(),
+    /** The budget plus what rolled over into it. Null without a budget or when a rollover is unknown. */
+    available: zCents.nullable(),
     paceTarget: zCents.nullable(),
-    paceStatus: z.enum(['under', 'on_pace', 'over_pace', 'over', 'no_budget']),
+    paceStatus: z.enum(['under', 'on_pace', 'over_pace', 'over', 'no_budget', 'unknown']),
     dayOfMonth: z.number().int(),
     daysInMonth: z.number().int(),
   }),
-  debt: z.object({ total: zTotal, changeThisMonth: zCents.nullable(), marginExcluded: zCents }),
+  debt: z.object({ total: zTotal, recorded: zRecordedRange, change: zBalanceChange, marginExcluded: zCents }),
   attention: z.array(zAttentionItem),
   cashFlow: z.array(zMonthCashFlow),
   categorySpending: z.array(z.object({ categoryId: z.string(), cents: zCents })),
   timeline: z.array(zTimelineEvent),
+  /** Monthly commitments with no due day, so they can't be placed on the timeline. */
+  undated: z.array(zTimelineEvent.omit({ date: true })),
 });
 export type Overview = z.infer<typeof zOverview>;
 
@@ -378,9 +413,10 @@ export const zSankey = z.object({
 export const zCashFlowResponse = z.object({
   months: z.array(zMonthCashFlow),
   selectedMonth: zMonthKey,
+  dataSpan: zDataSpan,
   sankey: zSankey,
-  debtPayments: zCents,
-  giving: zCents,
+  debtPayments: zCents.nullable(),
+  giving: zCents.nullable(),
   groups: z.array(z.object({ name: z.string(), categoryIds: z.array(z.string()) })),
 });
 export type CashFlowResponse = z.infer<typeof zCashFlowResponse>;
@@ -391,15 +427,16 @@ export const zBudgetLine = z.object({
   categoryId: z.string(),
   budget: zCents.nullable(),
   rollover: z.boolean(),
-  carriedIn: zCents,
+  carriedIn: zCents.nullable(),
   available: zCents.nullable(),
-  spent: zCents,
+  spent: zCents.nullable(),
   remaining: zCents.nullable(),
   usedBps: z.number().int().nullable(),
   paceTarget: zCents.nullable(),
-  status: z.enum(['under', 'on_pace', 'over_pace', 'over', 'no_budget']),
+  status: z.enum(['under', 'on_pace', 'over_pace', 'over', 'no_budget', 'unknown']),
   sixMonthAverage: zCents.nullable(),
-  lastMonth: zCents,
+  averageMonths: z.number().int(),
+  lastMonth: zCents.nullable(),
 });
 export type BudgetLineDto = z.infer<typeof zBudgetLine>;
 
@@ -422,11 +459,13 @@ export type SinkingFundDto = z.infer<typeof zSinkingFund>;
 
 export const zBudgetsResponse = z.object({
   month: zMonthKey,
+  coverage: zRangeCoverage,
   isCurrentMonth: z.boolean(),
   dayOfMonth: z.number().int(),
   daysInMonth: z.number().int(),
   lines: z.array(zBudgetLine),
-  totals: z.object({ budget: zCents, spent: zCents, available: zCents }),
+  /** `spent` is every category; `budgetedSpent` only the ones with a budget, which is what `available` is compared with. */
+  totals: z.object({ budget: zCents, spent: zCents.nullable(), budgetedSpent: zCents.nullable(), available: zCents.nullable() }),
   sinkingFunds: z.array(zSinkingFund),
   hasPreviousMonthBudgets: z.boolean(),
 });
@@ -453,6 +492,10 @@ export const zRecurringItem = z.object({
   lastDate: zCalendarDate,
   firstDate: zCalendarDate,
   nextExpected: zCalendarDate.nullable(),
+  /** "late" = its date passed and no charge was seen; "no_data" = nothing covers that date. */
+  nextStatus: z.enum(['upcoming', 'late', 'no_data']).nullable(),
+  /** Set when a per-year figure adds up less than a year of real charges. */
+  annualizedSince: zCalendarDate.nullable(),
   priceIncrease: z.object({ from: zCents, to: zCents }).nullable(),
   stopped: z.boolean(),
   annualized: zCents,
@@ -465,6 +508,8 @@ export type RecurringItem = z.infer<typeof zRecurringItem>;
 
 export const zRecurringResponse = z.object({
   items: z.array(zRecurringItem),
+  /** Days of transactions behind the detection. */
+  historyDays: z.number().int(),
   annualizedConfirmed: zCents,
   annualizedAll: zCents,
 });
@@ -491,6 +536,8 @@ export const zPromoTracker = z.object({
   paymentsRemaining: z.number().int(),
   dueDatesRemaining: z.array(zCalendarDate),
   requiredPayment: zCents.nullable(),
+  /** Fully covered months available to judge the pace. */
+  historyMonths: z.number().int(),
   recentAveragePayment: zCents.nullable(),
   recentAveragePurchases: zCents.nullable(),
   effectivePromoPaydown: zCents.nullable(),
@@ -562,13 +609,23 @@ export const zPlannerDebt = z.object({
 });
 export type PlannerDebt = z.infer<typeof zPlannerDebt>;
 
+export const zPlannerExclusion = z.object({
+  accountId: z.string(),
+  label: z.string(),
+  balance: zCents.nullable(),
+  reason: z.string(),
+  /** True = doesn't belong in a payoff plan. False = information is missing, so results are incomplete. */
+  intentional: z.boolean(),
+});
+export type PlannerExclusion = z.infer<typeof zPlannerExclusion>;
+
 export const zDebtResponse = z.object({
   cards: z.array(zDebtCard),
   promos: z.array(zPromoTracker),
   amortizations: z.array(zAmortization),
   planner: z.object({
     debts: z.array(zPlannerDebt),
-    excluded: z.array(z.object({ label: z.string(), reason: z.string() })),
+    excluded: z.array(zPlannerExclusion),
     assumedPostPromoApr: zBasisPoints,
   }),
   totals: z.object({ net: zTotal, gross: zTotal, margin: zCents }),
@@ -655,6 +712,8 @@ export const zNetWorthResponse = z.object({
       liabilities: zCents,
       net: zCents,
       unknownCount: z.number().int(),
+      /** Accounts counted today that had no balance yet on this date. */
+      untrackedCount: z.number().int(),
     }),
   ),
   rows: z.array(
@@ -667,6 +726,8 @@ export const zNetWorthResponse = z.object({
       change1m: zCents.nullable(),
       change3m: zCents.nullable(),
       change1y: zCents.nullable(),
+      /** Set when the newest balance is old, so the changes above stop there rather than today. */
+      changesEnd: zCalendarDate.nullable(),
       isMarginLine: z.boolean(),
     }),
   ),
@@ -688,7 +749,8 @@ export const zGoal = z.object({
   requiredMonthly: zCents.nullable(),
   currentPace: zCents.nullable(),
   projectedCompletion: z.string().nullable(),
-  status: z.enum(['on_track', 'behind', 'complete', 'needs_target', 'unknown']),
+  /** "assumed" = there is a plan, but nothing shows the money was set aside. */
+  status: z.enum(['on_track', 'behind', 'complete', 'needs_target', 'assumed', 'unknown']),
   statusDetail: z.string(),
   links: z.array(z.string()),
   notes: z.string().nullable(),
@@ -725,15 +787,19 @@ export const zContributionInput = z.object({
 export const zGivingResponse = z.object({
   recipient: z.string(),
   monthlyCommitment: zCents,
-  months: z.array(z.object({ month: zMonthKey, committed: zCents, primary: zCents, other: zCents, gifts: z.number().int() })),
-  yearToDate: zCents,
-  yearToDateCommitted: zCents,
+  months: z.array(z.object({ month: zMonthKey, coverage: zRangeCoverage, committed: zCents, primary: zCents.nullable(), other: zCents.nullable(), gifts: z.number().int() })),
+  /** Giving this year on the days that have data. Null when none do. */
+  yearToDate: zCents.nullable(),
+  /** "Year to date", or the dates actually covered. */
+  yearLabel: z.string(),
+  /** Gifts against the commitment, using only fully covered months. Null when there are none. */
+  compared: z.object({ label: z.string(), given: zCents, committed: zCents }).nullable(),
   percentOfNet: z.number().int().nullable(),
   percentOfGross: z.number().int().nullable(),
   grossIncomeKnown: z.boolean(),
   netIncomeYtd: zCents,
   recent: z.array(z.object({ id: z.string(), date: zCalendarDate, payee: z.string(), amount: zCents, toPrimary: z.boolean() })),
-  thisMonthStatus: z.enum(['complete', 'partial', 'not_yet']),
+  thisMonthStatus: z.enum(['complete', 'partial', 'not_yet', 'unknown']),
 });
 export type GivingResponse = z.infer<typeof zGivingResponse>;
 
@@ -746,21 +812,33 @@ export const zWeeklyReview = z.object({
   weekEnd: zCalendarDate,
   generatedOn: zCalendarDate,
   lastReview: z.object({ weekEnd: zCalendarDate, completedAt: z.string().nullable() }).nullable(),
-  moneyIn: zCents,
-  moneyOut: zCents,
+  coverage: zRangeCoverage,
+  /** Where the week's transactions come from. Null when there are none to speak of. */
+  moneySource: z.enum(['linked', 'imported', 'linked and imported']).nullable(),
+  moneyIn: zCents.nullable(),
+  moneyOut: zCents.nullable(),
   typicalIn: zCents.nullable(),
   typicalOut: zCents.nullable(),
+  /** Fully covered weeks behind the typical week. */
+  typicalWeeks: z.number().int(),
   irregularIn: zCents,
-  transfersOut: zCents,
-  loanPayments: zCents,
+  transfersOut: zCents.nullable(),
+  loanPayments: zCents.nullable(),
   topSpends: z.array(z.object({ id: z.string(), date: zCalendarDate, merchant: z.string(), categoryId: z.string().nullable(), amount: zCents })),
   budget: z.object({
     month: zMonthKey,
-    spent: zCents,
+    coverage: zRangeCoverage,
+    spent: zCents.nullable(),
+    /** Spending in the categories that have a budget: what `budget` is compared with. */
+    budgetedSpent: zCents.nullable(),
     budget: zCents.nullable(),
     overCategories: z.array(z.object({ categoryId: z.string(), spent: zCents, available: zCents })),
   }),
-  debt: z.object({ total: zTotal, change: zCents.nullable(), promo: z.object({ label: z.string(), status: z.string(), requiredPayment: zCents.nullable() }).nullable() }),
+  /**
+   * Debts with no balance since the baseline, labelled with their date. `carriedForward` ones are recent
+   * enough to count as unchanged; any `tooOld` one makes `change` unknown.
+   */
+  debt: z.object({ total: zTotal, change: zCents.nullable(), carriedForward: z.array(z.string()), tooOld: z.array(z.string()), promo: z.object({ label: z.string(), status: z.string(), requiredPayment: zCents.nullable() }).nullable() }),
   balanceChanges: z.array(z.object({ accountId: z.string(), label: z.string(), side: zSide, before: zFigure, after: zFigure, change: zCents.nullable() })),
   dataQuality: z.array(z.object({ label: z.string(), detail: z.string() })),
   actions: z.array(zReviewAction),
@@ -799,7 +877,7 @@ export type AppSettings = z.infer<typeof zAppSettings>;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
-  staleness: { linkedBalanceDays: 3, manualBalanceDays: 30, manualTermDays: 90 },
+  staleness: { linkedBalanceDays: 31, manualBalanceDays: 31, manualTermDays: 90 },
   attention: { budgetWarnBps: 9000, budgetMinDaysLeft: 7, unusualMultipleTenths: 25 },
   review: { weekStartDay: 1, detailedSpendingChangeBps: 2500, detailedBalanceChangeCents: 100000, detailedDebtChangeCents: 50000 },
   safeToSpend: { includeEmergencyReserve: true },
@@ -825,6 +903,9 @@ export const zImportPreviewRequest = z.object({
   content: z.string().min(1).max(10_000_000),
   accountId: z.string().min(1),
   mapping: zCsvMapping.nullable(),
+  /** Dates the file accounts for. Default: its first and last transaction. */
+  coversFrom: zCalendarDate.nullish(),
+  coversThrough: zCalendarDate.nullish(),
 });
 export type ImportPreviewRequest = z.infer<typeof zImportPreviewRequest>;
 
@@ -844,6 +925,8 @@ export const zImportPreview = z.object({
   headers: z.array(z.string()),
   rows: z.array(zImportRow),
   errors: z.array(z.object({ line: z.number().int(), message: z.string() })),
+  coversFrom: zCalendarDate.nullable(),
+  coversThrough: zCalendarDate.nullable(),
   newCount: z.number().int(),
   duplicateCount: z.number().int(),
 });

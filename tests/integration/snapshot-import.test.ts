@@ -277,7 +277,7 @@ describe('categories', () => {
   });
 });
 
-describe('holdings', () => {
+describe('holdings and coverage', () => {
   it('replaces holdings per account, and keeps them when the file lists none', () => {
     const { db, load, preview } = setup();
     load('2026-11-24', { investmentHoldings: [holding('inv', 'VTI', 500), holding('inv', 'BND', 100)] });
@@ -286,6 +286,39 @@ describe('holdings', () => {
     const empty = preview('2026-12-06');
     expect(empty.holdingsReplaced).toBe(0);
     expect(empty.warnings).toEqual([expect.stringMatching(/no holdings/iu)]);
+  });
+
+  it('records the dates the file covers, so a quiet stretch isn’t missing data', () => {
+    const { db, ids, load } = setup();
+    const dataCoverage = { startDate: '2026-11-01', endDate: '2026-11-30', transactionAccountIds: ['chk', 'card'] };
+    load('2026-11-30', { transactions: [txn('a', 'card', '2026-11-20', 5)], dataCoverage });
+    const { coverage } = loadLedger(db, TODAY);
+    expect(coverage.windows.get(ids.chk)).toMatchObject({ from: '2026-11-01', through: '2026-11-30' });
+    expect(coverage.month('2026-11').status).toBe('complete');
+  });
+
+  it('a gap shared by several accounts is one warning', () => {
+    const { load, preview } = setup();
+    const covers = (startDate: string, endDate: string) => ({ dataCoverage: { startDate, endDate, transactionAccountIds: ['chk', 'card'] } });
+    load('2026-11-10', covers('2026-11-01', '2026-11-10'));
+    expect(preview('2026-11-30', covers('2026-11-12', '2026-11-30')).warnings).toEqual(['Neither the app nor this file has transactions for Nov 11 (2 accounts). Those days will show as missing.']);
+  });
+
+  it('warns about a gap since the last covered day', () => {
+    const { db, load, preview } = setup();
+    const covers = (startDate: string, endDate: string) => ({ dataCoverage: { startDate, endDate, transactionAccountIds: ['card'] }, transactions: [txn(startDate, 'card', startDate, 5)] });
+    load('2026-11-10', covers('2026-11-01', '2026-11-10'));
+    expect(preview('2026-11-30', covers('2026-11-11', '2026-11-30')).warnings).toEqual([]);
+    expect(preview('2026-11-30', covers('2026-11-20', '2026-11-30')).warnings).toEqual([expect.stringMatching(/Nov 11.*Nov 19/u)]);
+
+    // Once imported, the gap shows as missing and isn't announced again. A later file can fill it.
+    load('2026-11-30', covers('2026-11-20', '2026-11-30'));
+    expect(loadLedger(db, TODAY).coverage.month('2026-11')).toMatchObject({ status: 'partial', note: 'No data for Nov 11 – Nov 19, 2026.' });
+    expect(preview('2026-12-01', covers('2026-11-20', '2026-12-01')).warnings).toEqual([]);
+    const filler = { dataCoverage: { startDate: '2026-11-11', endDate: '2026-11-19', transactionAccountIds: ['card'] } };
+    expect(preview('2026-11-30', filler)).toMatchObject({ newCount: 0, hasChanges: true, warnings: [] });
+    load('2026-11-30', filler);
+    expect(loadLedger(db, TODAY).coverage.month('2026-11').status).toBe('complete');
   });
 });
 

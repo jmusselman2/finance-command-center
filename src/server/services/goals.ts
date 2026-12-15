@@ -15,6 +15,9 @@ import { sinkingFunds } from './budgets';
 import { promoTrackers } from './debt';
 import type { Ledger } from './ledger';
 
+const NO_PACE = 'Not enough history to measure pace.';
+const NOTHING_RECORDED = 'Nothing linked or recorded yet.';
+
 export interface EssentialMonthly {
   figure: Figure;
   breakdown: Array<{ label: string; amount: Cents; basis: string }>;
@@ -41,7 +44,7 @@ export function essentialMonthly(ledger: Ledger): EssentialMonthly {
     breakdown.push({ label: c.name, amount: monthlyEquivalent(c), basis: c.cadence === 'monthly' ? (c.approximate ? 'About, monthly' : 'Monthly') : 'Monthly reserve' });
   }
   const spending = spendingByMonth(ledger);
-  const months = [1, 2, 3].map((i) => addMonthsToKey(monthKey(ledger.today), -i)).filter((m) => spending.has(m));
+  const months = ledger.coverage.completeMonthsBefore(monthKey(ledger.today), 3);
   const variable = [...ledger.categories.values()].filter((c) => c.isEssential && c.treatment === 'expense' && !covered.has(c.id));
   if (months.length > 0) {
     for (const category of variable) {
@@ -57,7 +60,9 @@ export function essentialMonthly(ledger: Ledger): EssentialMonthly {
     total,
     [],
     ledger.today,
-    months.length > 0 ? 'Fixed essential commitments plus the 3-month average of essential variable spending.' : 'Fixed essential commitments only (no spending history yet).',
+    months.length > 0
+      ? `Fixed essential commitments plus the average of essential variable spending over ${months.length} fully covered month${months.length === 1 ? '' : 's'}.`
+      : 'Fixed essential commitments only (no fully covered month of spending yet).',
   );
   return { figure, breakdown };
 }
@@ -132,7 +137,7 @@ export function goalsResponse(db: Db, ledger: Ledger): GoalsResponse {
     if (row.kind === 'emergency_reserve') {
       const { target, strong } = emergencyTarget(ledger);
       const total = sumFigures(linkedFigures);
-      const current: Figure = total.unknownCount > 0 ? unknownFigure('A linked reserve account balance is unknown.') : derivedFigure(addCents(total.cents, contributed), linkedFigures.map((l) => l.figure), ledger.today, 'Balance of the linked reserve account.');
+      const current: Figure = linkedFigures.length === 0 && goalContributions.length === 0 ? unknownFigure(NOTHING_RECORDED) : total.unknownCount > 0 ? unknownFigure('A linked reserve account balance is unknown.') : derivedFigure(addCents(total.cents, contributed), linkedFigures.map((l) => l.figure), ledger.today, 'Balance of the linked reserve account.');
       const targetFigure = target === null ? unknownFigure('Needs essential-expense history.') : derivedFigure(target, [essential.figure], ledger.today, `${ledger.household?.emergencyReserve.targetMonths ?? 2} months of essential expenses.`);
       const pace = paceFromSnapshots(db, linkedIds, ledger.today);
       const progressBps = target !== null && current.cents !== null && target > 0 ? Math.min(10000, ratioBasisPoints(current.cents, target) ?? 0) : null;
@@ -149,6 +154,8 @@ export function goalsResponse(db: Db, ledger: Ledger): GoalsResponse {
           projected = formatMonthKey(addMonthsToKey(monthKey(ledger.today), months));
           status = 'on_track';
           detail = `Growing about ${formatMoney(pace)} a month.`;
+        } else if (pace === null) {
+          detail = NO_PACE;
         } else {
           status = 'behind';
           detail = 'Not growing over the last 3 months.';
@@ -177,6 +184,8 @@ export function goalsResponse(db: Db, ledger: Ledger): GoalsResponse {
           projected = formatMonthKey(addMonthsToKey(monthKey(ledger.today), monthsNeeded));
           status = promo && (promo.status === 'on_track' || promo.status === 'paid_off') ? 'on_track' : 'behind';
           detail = status === 'on_track' ? 'On pace to clear it before the deadline.' : `Paying down about ${formatMoney(pace)} a month; ${formatMoney(required ?? cents(0))} is needed.`;
+        } else if (pace === null) {
+          detail = NO_PACE;
         } else {
           status = 'behind';
           detail = 'No paydown in recent months.';
@@ -190,21 +199,37 @@ export function goalsResponse(db: Db, ledger: Ledger): GoalsResponse {
       const fund = funds.find((f) => f.id === row.linkedSinkingFundId);
       const targetCents = fund?.target ?? (row.targetCents === null ? null : cents(row.targetCents));
       const funded = fund?.funded ?? null;
-      const current: Figure = funded === null ? unknownFigure('Set a target to start accruing.') : derivedFigure(addCents(funded, contributed), [], ledger.today, fund?.fundedSource === 'linked_account' ? 'Linked account balance.' : 'Accrued to date at the monthly set-aside.');
+      const plannedByNow = fund?.accruedToDate ?? null;
+      // Only a linked account or a recorded contribution shows that money was set aside.
+      const confirmed = funded !== null || goalContributions.length > 0;
+      const current: Figure = !confirmed ? unknownFigure(targetCents === null ? 'Set a target to start accruing.' : NOTHING_RECORDED) : derivedFigure(addCents(funded ?? cents(0), contributed), [], ledger.today, fund?.fundedSource === 'linked_account' ? 'Linked account balance.' : 'Accrued to date at the monthly set-aside.');
       const target: Figure = targetCents === null ? unknownFigure(fund?.targetNote ?? 'Cost not set yet.') : { status: 'known', cents: targetCents, explanation: fund?.targetNote ?? null, provenance: null, staleDays: null };
       const remainingMonths = fund?.monthsRemaining ?? (row.targetDate ? monthsUntil(ledger.today, row.targetDate) : null);
-      const needed = targetCents !== null && current.cents !== null ? subCents(targetCents, current.cents) : null;
+      const basis = current.cents ?? plannedByNow;
+      const needed = targetCents !== null && basis !== null ? subCents(targetCents, basis) : null;
       const required = needed !== null && remainingMonths !== null ? (needed <= 0 ? cents(0) : divideCentsCeil(needed, Math.max(1, remainingMonths))) : null;
       const progressBps = targetCents !== null && current.cents !== null && targetCents > 0 ? Math.min(10000, ratioBasisPoints(current.cents, targetCents) ?? 0) : null;
-      const status: GoalDto['status'] = targetCents === null ? 'needs_target' : needed !== null && needed <= 0 ? 'complete' : fund?.onTrack === false ? 'behind' : 'on_track';
+      let status: GoalDto['status'];
+      if (targetCents === null) status = 'needs_target';
+      else if (current.cents === null) status = plannedByNow === null ? 'unknown' : 'assumed';
+      else if (current.cents >= targetCents) status = 'complete';
+      else if (plannedByNow === null) status = 'unknown';
+      else status = current.cents >= plannedByNow ? 'on_track' : 'behind';
+      const setAside = required === null ? '' : ` Set aside ${formatMoney(required)} a month to be ready by the due date.`;
       const detail =
-        targetCents === null ? 'Set the cost to get a monthly set-aside.' : status === 'complete' ? 'Fully funded.' : `Set aside ${formatMoney(required ?? cents(0))} a month to be ready by the due date.`;
+        targetCents === null
+          ? 'Set the cost to get a monthly set-aside.'
+          : status === 'complete'
+            ? 'Fully funded.'
+            : status === 'assumed' && plannedByNow !== null
+              ? `Plan: ${formatMoney(plannedByNow)} by now. Nothing recorded shows it was set aside.${setAside}`
+              : setAside.trim() || NOTHING_RECORDED;
       return { ...base, target, current, progressBps, requiredMonthly: required, currentPace: fund?.monthlyAccrual ?? null, projectedCompletion: row.targetDate ? formatMonthKey(monthKey(row.targetDate)) : null, status, statusDetail: detail };
     }
 
     // savings
     const linkedTotal = sumFigures(linkedFigures);
-    const current: Figure = linkedTotal.unknownCount > 0 ? unknownFigure('A linked account balance is unknown.') : derivedFigure(addCents(linkedTotal.cents, contributed), linkedFigures.map((l) => l.figure), ledger.today, linkedIds.length > 0 ? 'Linked account balance plus contributions.' : 'Sum of recorded contributions.');
+    const current: Figure = linkedIds.length === 0 && goalContributions.length === 0 ? unknownFigure(NOTHING_RECORDED) : linkedTotal.unknownCount > 0 ? unknownFigure('A linked account balance is unknown.') : derivedFigure(addCents(linkedTotal.cents, contributed), linkedFigures.map((l) => l.figure), ledger.today, linkedIds.length > 0 ? 'Linked account balance plus contributions.' : 'Sum of recorded contributions.');
     const targetCents = row.targetCents === null ? null : cents(row.targetCents);
     const target: Figure = targetCents === null ? unknownFigure('Amount TBD.') : { status: 'known', cents: targetCents, explanation: null, provenance: null, staleDays: null };
     const months = row.targetDate ? monthsUntil(ledger.today, row.targetDate) : null;
@@ -213,7 +238,7 @@ export function goalsResponse(db: Db, ledger: Ledger): GoalsResponse {
     const pace = linkedIds.length > 0 ? paceFromSnapshots(db, linkedIds, ledger.today) : averageContribution(goalContributions.map((c) => ({ date: c.date, amount: cents(c.amountCents) })), ledger.today);
     const progressBps = targetCents !== null && current.cents !== null && targetCents > 0 ? Math.min(10000, ratioBasisPoints(current.cents, targetCents) ?? 0) : null;
     let status: GoalDto['status'] = targetCents === null ? 'needs_target' : 'unknown';
-    let detail = targetCents === null ? 'Set a target amount to see the monthly contribution.' : 'Needs a known balance.';
+    let detail = targetCents === null ? 'Set a target amount to see the monthly contribution.' : (current.explanation ?? 'Needs a known balance.');
     let projected: string | null = null;
     if (needed !== null) {
       if (needed <= 0) {
@@ -223,9 +248,11 @@ export function goalsResponse(db: Db, ledger: Ledger): GoalsResponse {
         projected = formatMonthKey(addMonthsToKey(monthKey(ledger.today), periodsToCover(needed, pace) ?? 0));
         status = required !== null && pace >= required ? 'on_track' : 'behind';
         detail = status === 'on_track' ? 'On pace for the target date.' : `Contributing ${formatMoney(pace)} a month; ${formatMoney(required ?? cents(0))} is needed.`;
+      } else if (pace === null && linkedIds.length > 0) {
+        detail = NO_PACE;
       } else {
         status = 'behind';
-        detail = 'No contributions in the last 3 months.';
+        detail = linkedIds.length > 0 ? 'Not growing over the last 3 months.' : 'No contributions in the last 3 months.';
       }
     }
     return { ...base, target, current, progressBps, requiredMonthly: required, currentPace: pace, projectedCompletion: projected, status, statusDetail: detail };

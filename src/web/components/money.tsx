@@ -4,12 +4,16 @@
  * dotted underline with their explanation.
  */
 import { AlertTriangle, CircleHelp } from 'lucide-react';
-import { formatShortDate } from '@shared/dates/calendar';
+import { createContext, useContext, type ComponentProps } from 'react';
+import { formatShortDate, type CalendarDate } from '@shared/dates/calendar';
 import { formatMoney, type Cents } from '@shared/money/cents';
 import { formatRate } from '@shared/money/rates';
-import type { Figure, RateFigure, Total } from '@shared/schemas/primitives';
+import type { Figure, RangeCoverageDto, RateFigure, Total } from '@shared/schemas/primitives';
 import { cn } from '../lib/cn';
 import { Tooltip } from './ui/tooltip';
+
+/** Today's date, for badges that say when a balance is from. Null (no badge) when unknown. */
+export const TodayContext = createContext<CalendarDate | null>(null);
 
 export function Money({ cents, signed, tone = 'auto', compact, className }: { cents: Cents; signed?: boolean; tone?: 'auto' | 'plain' | 'change'; compact?: boolean; className?: string }) {
   const negative = cents < 0;
@@ -30,6 +34,7 @@ function provenanceDetail(figure: Figure): string | null {
 }
 
 export function ProvenanceBadge({ figure, className }: { figure: Figure; className?: string }) {
+  const today = useContext(TodayContext);
   if (figure.status === 'unknown') return null;
   if (figure.status === 'stale') {
     return (
@@ -50,6 +55,17 @@ export function ProvenanceBadge({ figure, className }: { figure: Figure; classNa
       </Tooltip>
     );
   }
+  // A balance counts as current for up to a month, so one that isn't from today says when it is from.
+  const source = figure.provenance?.source === 'plaid' ? 'Linked' : figure.provenance?.source === 'import' ? 'Imported' : null;
+  if (figure.provenance && source && today !== null && figure.provenance.asOf < today) {
+    return (
+      <Tooltip content={provenanceDetail(figure)}>
+        <span tabIndex={0} className={cn('inline-flex h-5 items-center rounded-sm bg-hover px-2 text-caption font-medium whitespace-nowrap text-fg-2', className)}>
+          {source} · as of {formatShortDate(figure.provenance.asOf)}
+        </span>
+      </Tooltip>
+    );
+  }
   return null;
 }
 
@@ -63,6 +79,17 @@ export function UnknownValue({ reason, className }: { reason: string | null; cla
       </span>
     </Tooltip>
   );
+}
+
+/** An amount that may not be known. Never falls back to $0.00. */
+export function KnownMoney({ cents, reason, ...money }: { cents: Cents | null; reason: string | null } & Omit<ComponentProps<typeof Money>, 'cents'>) {
+  return cents === null ? <UnknownValue reason={reason} {...(money.className ? { className: money.className } : {})} /> : <Money cents={cents} {...money} />;
+}
+
+/** States how far the transactions reach when a period isn't fully covered. */
+export function CoverageNote({ coverage, className }: { coverage: RangeCoverageDto; className?: string }) {
+  if (coverage.note === null) return null;
+  return <p className={cn('text-caption text-fg-2', className)}>{coverage.note}</p>;
 }
 
 /** A figure with its provenance. `badge="inline"` puts the badge next to the amount; "below" stacks it. */

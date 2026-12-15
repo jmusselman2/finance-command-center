@@ -40,6 +40,7 @@ function filtersFromParams(params: URLSearchParams): TransactionFilters {
     from: (params.get('from') as TransactionFilters['from']) ?? null,
     to: (params.get('to') as TransactionFilters['to']) ?? null,
     search: params.get('q') ?? '',
+    irregularReviewOnly: params.get('irregular-review') === '1',
   };
 }
 
@@ -70,7 +71,7 @@ function RowBadges({ row }: { row: TransactionRow }) {
           Unusual
         </Badge>
       ) : null}
-      {row.irregular ? <Badge tone="neutral">Irregular</Badge> : null}
+      {row.irregularReviewPending ? <Badge tone="warning">Irregular · check</Badge> : row.irregular ? <Badge tone="neutral">Irregular</Badge> : null}
     </>
   );
 }
@@ -199,7 +200,8 @@ export function TransactionsPage() {
     (filters.maxAmount ? 1 : 0) +
     (filters.uncategorizedOnly ? 1 : 0) +
     (filters.showTransfers ? 0 : 1) +
-    (filters.pendingOnly ? 1 : 0);
+    (filters.pendingOnly ? 1 : 0) +
+    (filters.irregularReviewOnly ? 1 : 0);
   const accountOptions = (accounts.data?.institutions ?? []).flatMap((i) => i.accounts).map((a) => ({ value: a.id, label: `${a.institutionName} ${a.name}${a.mask ? ` ••${a.mask}` : ''}` }));
   const catOptions = categoryOptions(categories);
   const detail = rows.find((r) => r.id === detailId) ?? null;
@@ -285,6 +287,15 @@ export function TransactionsPage() {
             </Button>
           ) : null}
         </div>
+        {filters.irregularReviewOnly ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
+            <p className="text-body text-fg-2">Irregular-income flags to check. Open each one to keep the flag or mark it as regular income.</p>
+            <Button variant="ghost" size="md" onClick={() => updateFilters({ irregularReviewOnly: false })}>
+              <X aria-hidden />
+              Show all
+            </Button>
+          </div>
+        ) : null}
         {showFilters ? (
           <div className="grid grid-cols-1 gap-4 border-b border-border p-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="From" htmlFor="f-from">
@@ -519,6 +530,9 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
             <Select id="sheet-category" value={row.categoryId ?? 'uncategorized'} onValueChange={(v) => patch.mutate({ categoryId: v === 'uncategorized' ? null : v })} options={[{ value: 'uncategorized', label: 'Uncategorized' }, ...categoryOptionsList]} />
           </Field>
         )}
+        {row.irregularReviewPending ? (
+          <p className="text-caption text-fg-3">Flagged irregular before the app recorded who set a flag, so it may have been set automatically. Irregular deposits are left out of typical income and payday detection.</p>
+        ) : null}
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
@@ -541,7 +555,12 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
                 Mark reviewed
               </Button>
             ) : null}
-            {row.amountCents > 0 && row.treatment === 'income' ? (
+            {row.irregularReviewPending ? (
+              <Button type="button" onClick={() => patch.mutate({ irregular: true })}>
+                Keep as irregular
+              </Button>
+            ) : null}
+            {row.irregularReviewPending || (row.amountCents > 0 && row.treatment === 'income') ? (
               <Button type="button" onClick={() => patch.mutate({ irregular: !row.irregular })}>
                 {row.irregular ? 'Mark as regular income' : 'Mark as irregular'}
               </Button>

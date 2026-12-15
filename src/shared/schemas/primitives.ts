@@ -91,6 +91,20 @@ export const zRateFigure = z.object({
 });
 export type RateFigure = z.infer<typeof zRateFigure>;
 
+/** How well the transactions cover a period (see shared/domain/coverage.ts). */
+export const zRangeCoverage = z.object({
+  status: z.enum(['complete', 'partial', 'none']),
+  from: zCalendarDate.nullable(),
+  through: zCalendarDate.nullable(),
+  missing: z.array(z.string()),
+  note: z.string().nullable(),
+});
+
+/** First and last day covered by any spending account; null when there are no transactions. */
+export const zDataSpan = z.object({ from: zCalendarDate.nullable(), through: zCalendarDate.nullable() });
+
+export type RangeCoverageDto = z.infer<typeof zRangeCoverage>;
+
 /** Sum of figures that says what it left out. */
 export const zTotal = z.object({
   cents: zCents,

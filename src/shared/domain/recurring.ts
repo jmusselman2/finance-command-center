@@ -4,7 +4,7 @@
  *   - "usage": regular monthly cadence but the amount varies (utilities)
  *   - "on_off": a fixed amount charged in some months and not others (toggled subscriptions)
  */
-import { addDays, daysBetween, type CalendarDate } from '../dates/calendar';
+import { addDays, daysBetween, minDate, type CalendarDate } from '../dates/calendar';
 import {
   absCents,
   cents,
@@ -94,8 +94,15 @@ function median(values: readonly number[]): number {
 
 /**
  * @param charges posted outflows that are spending (transfers already excluded), any account
+ * @param knownThrough last day an account's charges would have been seen. Silence after it proves nothing.
+ * @param unseenDays days in a range with no data for the account. Silence on those proves nothing either.
  */
-export function detectRecurring(charges: readonly DomainTransaction[], today: CalendarDate): RecurringSeries[] {
+export function detectRecurring(
+  charges: readonly DomainTransaction[],
+  today: CalendarDate,
+  knownThrough: (accountId: string) => CalendarDate = () => today,
+  unseenDays: (accountId: string, from: CalendarDate, through: CalendarDate) => number = () => 0,
+): RecurringSeries[] {
   const groups = new Map<string, DomainTransaction[]>();
   for (const t of charges) {
     if (t.pending || t.amount >= 0) continue;
@@ -154,7 +161,8 @@ export function detectRecurring(charges: readonly DomainTransaction[], today: Ca
         : null;
 
     const cadenceDays = CADENCE_DAYS[cadence];
-    const sinceLast = daysBetween(last.date, today);
+    const seenThrough = minDate(today, knownThrough(last.accountId));
+    const sinceLast = daysBetween(last.date, seenThrough) - unseenDays(last.accountId, last.date, seenThrough);
     const stopped = cadence === 'on_off' ? sinceLast > 75 : sinceLast > Math.round(cadenceDays * 1.5) + 5;
     const nextExpected = stopped || cadence === 'on_off' ? null : addDays(last.date, cadenceDays);
     const yearAgo = addDays(today, -365);

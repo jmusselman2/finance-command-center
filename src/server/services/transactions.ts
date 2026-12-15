@@ -7,6 +7,7 @@ import { absCents, divideCentsFloor, formatMoney, medianCents, multiplyCents, ne
 import type { SplitInput, TransactionFilters, TransactionPatch, TransactionRow, TransactionsResponse } from '@shared/schemas/api';
 import { zSplitInput } from '@shared/schemas/api';
 import type { Db } from '../db/client';
+import { forgetRowRejections, transactionIdentity } from '../db/repo';
 import * as t from '../db/schema';
 import { newId } from '../lib/ids';
 import { accountLabel, type Ledger } from './ledger';
@@ -59,6 +60,7 @@ export function listTransactionRows(db: Db, ledger: Ledger, filters: Transaction
     if (filters.uncategorizedOnly && (row.categoryId !== null || row.isSplitParent || row.transferMatchId !== null)) continue;
     if (!filters.showTransfers && classified.treatment === 'transfer') continue;
     if (filters.pendingOnly && !row.pending) continue;
+    if (filters.irregularReviewOnly && !row.irregularReviewPending) continue;
     const magnitude = absCents(domain.amount);
     if (min !== null && magnitude < absCents(min)) continue;
     if (max !== null && magnitude > absCents(max)) continue;
@@ -85,6 +87,7 @@ export function listTransactionRows(db: Db, ledger: Ledger, filters: Transaction
       isSplitParent: row.isSplitParent,
       transferMatchId: row.transferMatchId,
       irregular: row.irregular,
+      irregularReviewPending: row.irregularReviewPending,
       importBatchId: row.importBatchId,
       unusual: unusual.has(row.id) && row.reviewedAt === null,
       reviewedAt: row.reviewedAt,
@@ -122,7 +125,11 @@ export function patchTransaction(db: Db, id: string, patch: TransactionPatch, no
   if (patch.tags !== undefined) update.tagsJson = JSON.stringify([...new Set(patch.tags)]);
   if (patch.merchantName !== undefined) update.merchantName = patch.merchantName;
   if (patch.reviewed !== undefined) update.reviewedAt = patch.reviewed ? nowIso : null;
-  if (patch.irregular !== undefined) update.irregular = patch.irregular;
+  if (patch.irregular !== undefined) {
+    update.irregular = patch.irregular;
+    update.irregularSource = 'user';
+    update.irregularReviewPending = false;
+  }
   db.update(t.transactions).set(update).where(eq(t.transactions.id, id)).run();
 }
 
@@ -151,6 +158,7 @@ export function splitTransaction(db: Db, id: string, input: SplitInput, nowIso: 
   const check = validateSplit(parent.amountCents as Cents, amounts);
   if (!check.ok) throw new Error(`Parts must add up to ${formatMoney(parent.amountCents as Cents)}. Off by ${formatMoney(absCents(check.difference))}.`);
   db.transaction((tx) => {
+    forgetRowRejections(tx, tx.select({ id: t.transactions.id }).from(t.transactions).where(eq(t.transactions.parentId, id)).all().map((r) => r.id));
     tx.delete(t.transactions).where(eq(t.transactions.parentId, id)).run();
     parsed.parts.forEach((part, index) => {
       tx.insert(t.transactions)
@@ -177,6 +185,7 @@ export function splitTransaction(db: Db, id: string, input: SplitInput, nowIso: 
 
 export function unsplitTransaction(db: Db, id: string, nowIso: string): void {
   db.transaction((tx) => {
+    forgetRowRejections(tx, tx.select({ id: t.transactions.id }).from(t.transactions).where(eq(t.transactions.parentId, id)).all().map((r) => r.id));
     tx.delete(t.transactions).where(eq(t.transactions.parentId, id)).run();
     tx.update(t.transactions).set({ isSplitParent: false, updatedAt: nowIso }).where(eq(t.transactions.id, id)).run();
   });
@@ -194,6 +203,11 @@ export function matchTransfer(db: Db, ids: readonly string[], nowIso: string): s
   }
   const matchId = newId();
   db.transaction((tx) => {
+    // Matching by hand overrides an earlier "not a transfer".
+    const keys = rows.map(transactionIdentity);
+    tx.delete(t.rejectedTransferPairs)
+      .where(and(inArray(t.rejectedTransferPairs.firstKey, keys), inArray(t.rejectedTransferPairs.secondKey, keys)))
+      .run();
     tx.insert(t.transferMatches).values({ id: matchId, method: 'manual', createdAt: nowIso }).run();
     for (const row of rows) {
       tx.update(t.transactions)
@@ -209,8 +223,17 @@ export function matchTransfer(db: Db, ids: readonly string[], nowIso: string): s
   return matchId;
 }
 
+/** Unmatching says "these are not a transfer": the legs are remembered so automatic matching never pairs them again. */
 export function unmatchTransfer(db: Db, matchId: string, nowIso: string): void {
   db.transaction((tx) => {
+    const legs = tx.select().from(t.transactions).where(eq(t.transactions.transferMatchId, matchId)).all();
+    for (const [i, a] of legs.entries()) {
+      for (const b of legs.slice(i + 1)) {
+        if (a.accountId === b.accountId) continue;
+        const [firstKey, secondKey] = [transactionIdentity(a), transactionIdentity(b)].sort() as [string, string];
+        tx.insert(t.rejectedTransferPairs).values({ firstKey, secondKey, createdAt: nowIso }).onConflictDoNothing().run();
+      }
+    }
     tx.update(t.transactions).set({ transferMatchId: null, updatedAt: nowIso }).where(eq(t.transactions.transferMatchId, matchId)).run();
     tx.delete(t.transferMatches).where(eq(t.transferMatches.id, matchId)).run();
   });

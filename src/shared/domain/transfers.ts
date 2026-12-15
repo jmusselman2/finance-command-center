@@ -3,9 +3,9 @@
  * including one-to-many (a $620.00 savings debit ↔ $618.75 + $1.25 loan credits).
  * Matched legs are transfers and never count as income or spending.
  */
-import { daysBetween } from '../dates/calendar';
+import { daysBetween, type CalendarDate } from '../dates/calendar';
 import { absCents, negCents, sumCents, type Cents } from '../money/cents';
-import type { DomainTransaction } from './types';
+import type { DomainAccount, DomainTransaction } from './types';
 
 export const TRANSFER_TEXT = /\b(transfer|xfer|payment|pmt|principal|autopay|auto pay|loan pmt|ach (debit|credit)|online banking|to savings|from savings|to checking|from checking)\b/iu;
 export const MATCH_WINDOW_DAYS = 5;
@@ -16,6 +16,11 @@ export interface TransferMatchProposal {
   legIds: string[];
   /** Absolute amount moved. */
   amount: Cents;
+}
+
+/** One key per pair of transactions, the same in either order. */
+export function transferPairKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
 function looksLikeTransfer(txn: DomainTransaction, transferCategoryIds: ReadonlySet<string>): boolean {
@@ -29,10 +34,13 @@ function looksLikeTransfer(txn: DomainTransaction, transferCategoryIds: Readonly
  * MATCH_WINDOW_DAYS, and EVERY leg looks like a transfer (transfer category or transfer-like
  * text), so a same-amount purchase is never mistaken for a payment counterpart.
  * Pending rows and split parents are not matched; each transaction joins at most one match.
+ * Pairs the user unmatched (`rejected`, keyed by transferPairKey) are never proposed again, alone
+ * or inside a one-to-many group.
  */
 export function proposeTransferMatches(
   transactions: readonly DomainTransaction[],
   transferCategoryIds: ReadonlySet<string>,
+  rejected: ReadonlySet<string> = new Set(),
 ): TransferMatchProposal[] {
   const pool = transactions
     .filter((t) => !t.pending && t.transferMatchId === null && !t.isSplitParent && t.amount !== 0 && (t.categoryId === null || transferCategoryIds.has(t.categoryId) || TRANSFER_TEXT.test(`${t.merchantName} ${t.description}`)))
@@ -48,6 +56,7 @@ export function proposeTransferMatches(
     for (const inflow of pool) {
       if (used.has(inflow.id) || inflow.amount <= 0 || inflow.accountId === out.accountId) continue;
       if (inflow.amount !== negCents(out.amount)) continue;
+      if (rejected.has(transferPairKey(out.id, inflow.id))) continue;
       const gap = Math.abs(daysBetween(out.date, inflow.date));
       if (gap > MATCH_WINDOW_DAYS) continue;
       if (!looksLikeTransfer(out, transferCategoryIds) || !looksLikeTransfer(inflow, transferCategoryIds)) continue;
@@ -70,6 +79,7 @@ export function proposeTransferMatches(
     const byAccount = new Map<string, DomainTransaction[]>();
     for (const t of pool) {
       if (used.has(t.id) || t.id === anchor.id || t.accountId === anchor.accountId) continue;
+      if (rejected.has(transferPairKey(anchor.id, t.id))) continue;
       if (Math.sign(t.amount) !== Math.sign(target)) continue;
       if (!looksLikeTransfer(t, transferCategoryIds)) continue;
       if (Math.abs(daysBetween(anchor.date, t.date)) > MATCH_WINDOW_DAYS) continue;
@@ -110,6 +120,28 @@ function findSubsetSum(candidates: readonly DomainTransaction[], target: Cents):
   };
   choose(0, []);
   return best;
+}
+
+/**
+ * Transactions that count. A manual account replaced by a linked one keeps its history up to the
+ * linked account's first transaction; from there the bank's own copy takes over, so the same
+ * purchase is never counted twice. The kept history is read as the linked account's own.
+ * Nothing is deleted or rewritten: undoing the merge brings everything back.
+ */
+export function countedTransactions(transactions: readonly DomainTransaction[], accounts: ReadonlyArray<Pick<DomainAccount, 'id' | 'supersededByAccountId'>>): DomainTransaction[] {
+  const replacedBy = new Map(accounts.flatMap((a) => (a.supersededByAccountId ? [[a.id, a.supersededByAccountId] as const] : [])));
+  if (replacedBy.size === 0) return [...transactions];
+  const firstDate = new Map<string, CalendarDate>();
+  for (const t of transactions) {
+    const earliest = firstDate.get(t.accountId);
+    if (earliest === undefined || t.date < earliest) firstDate.set(t.accountId, t.date);
+  }
+  return transactions.flatMap((t) => {
+    const replacement = replacedBy.get(t.accountId);
+    if (replacement === undefined) return [t];
+    const takeover = firstDate.get(replacement);
+    return takeover === undefined || t.date < takeover ? [{ ...t, accountId: replacement }] : [];
+  });
 }
 
 /** A match is valid only if its legs net to exactly zero. */

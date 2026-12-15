@@ -13,7 +13,7 @@ import { eq, inArray } from 'drizzle-orm';
 import type { CalendarDate } from '@shared/dates/calendar';
 import type { SyncResult } from '@shared/schemas/api';
 import type { Db } from '../db/client';
-import { writeBalance } from '../db/repo';
+import { forgetRowRejections, writeBalance } from '../db/repo';
 import * as t from '../db/schema';
 import { decryptSecret } from '../lib/crypto';
 import { newId } from '../lib/ids';
@@ -226,6 +226,7 @@ export function applyPulledData(ctx: SyncContext, institutionId: string, institu
     if (pulled.removed.length > 0) {
       const rows = tx.select().from(t.transactions).where(inArray(t.transactions.providerTransactionId, pulled.removed)).all();
       for (const row of rows) {
+        forgetRowRejections(tx, tx.select({ id: t.transactions.id }).from(t.transactions).where(eq(t.transactions.parentId, row.id)).all().map((r) => r.id));
         tx.delete(t.transactions).where(eq(t.transactions.parentId, row.id)).run();
         if (row.transferMatchId) {
           tx.update(t.transactions).set({ transferMatchId: null }).where(eq(t.transactions.transferMatchId, row.transferMatchId)).run();

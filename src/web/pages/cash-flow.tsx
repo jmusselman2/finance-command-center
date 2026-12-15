@@ -6,8 +6,8 @@ import { endOfMonth, formatMonthKeyLong, monthStart } from '@shared/dates/calend
 import { addCents, cents, compareCents, formatMoney, sumCents, type Cents } from '@shared/money/cents';
 import type { CashFlowResponse } from '@shared/schemas/api';
 import { categoryColor, CategoryChip, useCategoryLookup } from '../components/category';
-import { axisMoney, axisMonth, ChartTooltipBox, Legend } from '../components/chart';
-import { Money } from '../components/money';
+import { axisMoney, axisMonth, ChartTooltipBox, Legend, monthGapNote } from '../components/chart';
+import { CoverageNote, KnownMoney, Money } from '../components/money';
 import { PageHeader } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Card, CardBody, CardHeader } from '../components/ui/card';
@@ -44,6 +44,8 @@ interface SankeyNodeProps {
 function SankeyChart({ data }: { data: CashFlowResponse }) {
   const groupColors = useGroupColors(data);
   const colorFor = (node: { kind: string; groupName: string | null }) => (node.kind === 'spending' ? (groupColors.get(node.groupName ?? '') ?? 'var(--fg-3)') : (SANKEY_COLORS[node.kind] ?? 'var(--fg-3)'));
+  const coverage = data.months.find((m) => m.month === data.selectedMonth)?.coverage;
+  if (coverage?.status === 'none') return <EmptyState icon={Waves} title="This month is unknown" body={coverage.note ?? 'No transactions cover this month.'} />;
   if (data.sankey.links.length === 0) return <EmptyState icon={Waves} title="No flows this month" body="Income and spending for the selected month will appear here." />;
   const NodeShape = (props: SankeyNodeProps) => {
     const { x, y, width, height, payload } = props;
@@ -118,14 +120,14 @@ export function CashFlowPage() {
         <Card>
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         </Card>
-      ) : data.months.every((m) => m.income === 0 && m.spending === 0) ? (
+      ) : data.dataSpan.from === null ? (
         <Card>
           <EmptyState icon={Waves} title="No cash flow yet" body="Once transactions arrive from a linked account or an import, monthly income and spending appear here." action={<Link className="text-accent underline-offset-4 hover:underline" to="/accounts">Link an account</Link>} />
         </Card>
       ) : (
         <div className="flex flex-col gap-6">
           <Card>
-            <CardHeader title="12 months" description="Click a month to see its breakdown." />
+            <CardHeader title="12 months" description={['Click a month to see its breakdown.', monthGapNote(data.months)].filter((x) => x !== null).join(' ')} />
             <CardBody>
               <Legend items={[{ label: 'Income', color: 'var(--series-income)' }, ...groupNames.map((g) => ({ label: g, color: groupColors.get(g) ?? 'var(--fg-3)' }))]} />
               <div className="mt-4 h-[300px]" role="img" aria-label="Monthly income and spending by group">
@@ -150,7 +152,7 @@ export function CashFlowPage() {
                           <ChartTooltipBox
                             title={formatMonthKeyLong(m.month)}
                             rows={[{ label: 'Income', value: m.income, color: 'var(--series-income)' }, ...groupNames.filter((g) => (m.byGroup[g] ?? 0) !== 0).map((g) => ({ label: g, value: m.byGroup[g] ?? 0, color: groupColors.get(g) ?? 'var(--fg-3)' }))]}
-                            footer={`Net ${formatMoney(m.net)}`}
+                            footer={m.net === null ? m.coverage.note : `Net ${formatMoney(m.net)}${m.coverage.note ? `. ${m.coverage.note}` : ''}`}
                           />
                         );
                       }}
@@ -166,7 +168,7 @@ export function CashFlowPage() {
           </Card>
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <Card className="lg:col-span-7">
-              <CardHeader title={`Where ${formatMonthKeyLong(data.selectedMonth)} went`} description="Income → spending groups, giving, debt payments and savings." />
+              <CardHeader title={`Where ${formatMonthKeyLong(data.selectedMonth)} went`} description={selected?.coverage.status === 'partial' ? (selected.coverage.note ?? 'Part of the month only.') : 'Income → spending groups, giving, debt payments and savings.'} />
               <CardBody>
                 <SankeyChart data={data} />
               </CardBody>
@@ -174,26 +176,31 @@ export function CashFlowPage() {
             <Card className="lg:col-span-5">
               <CardHeader title="Breakdown" description="Select a category to see its transactions." />
               <CardBody>
-                {selected ? (
+                {selected && selected.coverage.status === 'none' ? (
+                  <p className="text-body text-fg-2">{selected.coverage.note}</p>
+                ) : selected ? (
                   <div className="flex flex-col gap-4">
+                    <CoverageNote coverage={selected.coverage} />
                     <div className="grid grid-cols-3 gap-4">
                       <div>
                         <p className="text-caption text-fg-3">Income</p>
-                        <Money cents={selected.income} className="text-emph font-semibold" tone="plain" />
+                        <KnownMoney cents={selected.income} reason={selected.coverage.note} className="text-emph font-semibold" tone="plain" />
                       </div>
                       <div>
                         <p className="text-caption text-fg-3">Spending</p>
-                        <Money cents={selected.spending} className="text-emph font-semibold" tone="plain" />
+                        <KnownMoney cents={selected.spending} reason={selected.coverage.note} className="text-emph font-semibold" tone="plain" />
                       </div>
                       <div>
                         <p className="text-caption text-fg-3">Net</p>
-                        <Money cents={selected.net} className="text-emph font-semibold" />
+                        <KnownMoney cents={selected.net} reason={selected.coverage.note} className="text-emph font-semibold" />
                       </div>
                     </div>
-                    {selected.irregularIncome > 0 ? <p className="text-caption text-fg-3">Income includes {formatMoney(selected.irregularIncome)} irregular (not extrapolated).</p> : null}
-                    <p className="text-caption text-fg-3">
-                      Debt payments (loan principal + net card paydown) <span className="tabular">{formatMoney(data.debtPayments)}</span> · Giving <span className="tabular">{formatMoney(data.giving)}</span>
-                    </p>
+                    {selected.irregularIncome !== null && selected.irregularIncome > 0 ? <p className="text-caption text-fg-3">Income includes {formatMoney(selected.irregularIncome)} irregular (not extrapolated).</p> : null}
+                    {data.debtPayments !== null && data.giving !== null ? (
+                      <p className="text-caption text-fg-3">
+                        Debt payments (loan principal + net card paydown) <span className="tabular">{formatMoney(data.debtPayments)}</span> · Giving <span className="tabular">{formatMoney(data.giving)}</span>
+                      </p>
+                    ) : null}
                     <ul className="flex flex-col">
                       {data.groups
                         .map((g) => ({ ...g, total: sumCents(g.categoryIds.map((id) => selected.byCategory[id] ?? cents(0))) }))

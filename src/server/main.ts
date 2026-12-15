@@ -10,6 +10,7 @@ import { createClock } from './lib/clock';
 import { loadEnv, plaidConfigured } from './lib/env';
 import { log } from './lib/log';
 import { ensureCategories, ensureInitialized } from './services/bootstrap';
+import { reclassifyOnRulesChange } from './services/ledger';
 import { PlaidProvider } from './sync/plaid';
 import { syncInstitution } from './sync/syncService';
 
@@ -20,6 +21,10 @@ const dbPath = env.FINANCE_DB_PATH ?? resolve(rootDir, 'data', 'finance.sqlite')
 const handle = openDatabase(dbPath);
 if (env.FINANCE_SEED === 'empty') ensureCategories(handle.db);
 else ensureInitialized(handle.db, { today: clock.today(), nowIso: clock.nowIso(), rootDir, seedDemoOnFirstRun: true });
+
+// Once per rules version: applies changed matching rules to rows stored before the change.
+// Sync and import reclassify on their own.
+reclassifyOnRulesChange(handle.db, clock.today());
 
 const provider = plaidConfigured(env)
   ? new PlaidProvider({

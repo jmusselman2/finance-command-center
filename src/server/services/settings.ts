@@ -33,6 +33,7 @@ export function exportJson(db: Db): Record<string, unknown> {
     merchantRules: db.select().from(t.merchantRules).all(),
     transactions: db.select().from(t.transactions).all(),
     transferMatches: db.select().from(t.transferMatches).all(),
+    rejectedTransferPairs: db.select().from(t.rejectedTransferPairs).all(),
     budgets: db.select().from(t.budgets).all(),
     sinkingFunds: db.select().from(t.sinkingFunds).all(),
     goals: db.select().from(t.goals).all(),

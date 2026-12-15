@@ -1,8 +1,9 @@
 import { and, eq } from 'drizzle-orm';
-import { addDays, monthKey, type CalendarDate } from '@shared/dates/calendar';
+import { addDays, formatShortDate, monthKey, type CalendarDate } from '@shared/dates/calendar';
 import { balanceAsOf, isCounted } from '@shared/domain/networth';
 import { knownFigure, unknownFigure } from '@shared/domain/provenance';
 import { buildReviewMarkdown, reviewWindow, type ReviewNames } from '@shared/domain/review';
+import { matchesCommitment } from '@shared/domain/schedule';
 import { absCents, addCents, averageCents, cents, formatMoney, negCents, ratioBasisPoints, subCents, sumCents } from '@shared/money/cents';
 import { formatPercentFromBasisPoints } from '@shared/money/rates';
 import type { WeeklyReview } from '@shared/schemas/api';
@@ -15,6 +16,7 @@ import { budgetsResponse } from './budgets';
 import { debtTotal, promoTrackers } from './debt';
 import { accountLabel, type Ledger } from './ledger';
 import { attentionItems, overview, safeToSpend } from './overview';
+import { monthListLabel } from './reports';
 import { conflictsFor } from './terms';
 
 const PROMO_STATUS: Record<string, string> = {
@@ -48,17 +50,45 @@ function weekTotals(ledger: Ledger, start: CalendarDate, end: CalendarDate) {
   return { moneyIn, irregular, out, transfersOut, loanPayments };
 }
 
+/**
+ * A monthly bill that never shows up in fully covered months usually means its match text is wrong,
+ * which would make it look unpaid forever. Bills record no start date, so a new one looks the same:
+ * the note names the months checked and only suggests the match text.
+ */
+function unmatchedCommitments(ledger: Ledger): WeeklyReview['dataQuality'] {
+  const months = ledger.coverage.completeMonthsBefore(monthKey(ledger.today), 6);
+  if (months.length < 2) return [];
+  const covered = ledger.transactions.filter((tx) => tx.amount < 0 && months.includes(monthKey(tx.date)));
+  const names = ledger.commitments.filter((c) => c.cadence === 'monthly' && !covered.some((tx) => matchesCommitment(c, tx))).map((c) => c.name);
+  const checked = monthListLabel([...months].reverse());
+  return [...new Set(names)].map((name) => ({ label: name, detail: `No transaction matched it in ${checked}, the fully covered months. If it was due then, check its match text in Settings → Household.` }));
+}
+
+/** Fewer weeks than this don't show what is typical. */
+const MIN_TYPICAL_WEEKS = 4;
+
+function moneySource(ledger: Ledger): WeeklyReview['moneySource'] {
+  const accounts = [...ledger.coverage.windows.keys()].flatMap((id) => ledger.accountsById.get(id) ?? []);
+  if (accounts.every((a) => !a.isManual)) return 'linked';
+  return accounts.every((a) => a.isManual) ? 'imported' : 'linked and imported';
+}
+
 export function weeklyReview(db: Db, ledger: Ledger): WeeklyReview {
   const { start, end } = reviewWindow(ledger.today, ledger.settings.review.weekStartDay);
+  const coverage = ledger.coverage.range(start, end);
+  const known = coverage.status !== 'none';
   const totals = weekTotals(ledger, start, end);
-  const previousWeeks = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => weekTotals(ledger, addDays(start, -7 * i), addDays(end, -7 * i)));
-  const hasHistory = ledger.transactions.some((tx) => tx.date < addDays(start, -56));
+  const previousWeeks = [1, 2, 3, 4, 5, 6, 7, 8]
+    .map((i) => ({ from: addDays(start, -7 * i), to: addDays(end, -7 * i) }))
+    .filter((week) => ledger.coverage.range(week.from, week.to).status === 'complete')
+    .map((week) => weekTotals(ledger, week.from, week.to));
+  const hasHistory = previousWeeks.length >= MIN_TYPICAL_WEEKS;
   // Average (not median): biweekly pay makes half the weeks $0, so a median would mislead.
   const typicalIn = hasHistory ? averageCents(previousWeeks.map((w) => subCents(w.moneyIn, w.irregular))) : null;
   const typicalOut = hasHistory ? averageCents(previousWeeks.map((w) => w.out)) : null;
 
   const topSpends = ledger.classified
-    .filter((row) => row.txn.date >= start && row.txn.date <= end && (row.treatment === 'expense' || row.treatment === 'uncategorized') && row.spending > 0)
+    .filter((row) => known && row.txn.date >= start && row.txn.date <= end && (row.treatment === 'expense' || row.treatment === 'uncategorized') && row.spending > 0)
     .sort((a, b) => (b.spending > a.spending ? 1 : b.spending < a.spending ? -1 : 0))
     .slice(0, 5)
     .map((row) => ({ id: row.txn.id, date: row.txn.date, merchant: row.txn.merchantName, categoryId: row.categoryId, amount: row.spending }));
@@ -83,13 +113,24 @@ export function weeklyReview(db: Db, ledger: Ledger): WeeklyReview {
         const point = balanceAsOf(snapshots.filter((s) => s.accountId === account.id), baselineDate);
         before = point === null || point.amount === null ? unknownFigure('No balance recorded at the start of the week.') : knownFigure(point.amount, { source: point.source, asOf: point.date, retrievedAt: point.date, confidence: 'verified', evidenceNote: null });
       }
-      const change = after.cents !== null && before.cents !== null ? subCents(after.cents, before.cents) : null;
+      // An old balance carried forward isn't "no change"; nobody has looked since.
+      const recordedSince = after.provenance !== null && after.provenance.asOf > baselineDate;
+      const change = after.cents !== null && before.cents !== null && recordedSince ? subCents(after.cents, before.cents) : null;
       return { accountId: account.id, label: accountLabel(account), side: account.side, before, after, change };
     });
 
   const debt = debtTotal(ledger);
-  const debtBefore = sumCents(balanceChanges.filter((b) => b.side === 'liability' && b.before.cents !== null && b.after.cents !== null).map((b) => b.before.cents ?? cents(0)));
-  const debtAfter = sumCents(balanceChanges.filter((b) => b.side === 'liability' && b.before.cents !== null && b.after.cents !== null).map((b) => b.after.cents ?? cents(0)));
+  const debtChanges = balanceChanges.flatMap((b) => (b.side === 'liability' && b.change !== null ? [b.change] : []));
+  // A debt with no balance recorded since the baseline counts as unchanged while its balance is still
+  // current (a rough snapshot: up to the staleness setting, 31 days by default), and is named with its date.
+  // Past that, its change is unknown, so the total change is too. A balance of $0 is taken to still be $0.
+  const notUpdated = balanceChanges.filter((b) => b.side === 'liability' && b.change === null && b.before.cents !== null && b.after.cents !== null && b.after.cents !== 0);
+  const dated = (b: (typeof balanceChanges)[number]) => `${b.label}${b.after.provenance ? ` (as of ${formatShortDate(b.after.provenance.asOf)})` : ''}`;
+  const tooOld = notUpdated.filter((b) => b.after.status === 'stale').map(dated);
+  const carriedForward = notUpdated.filter((b) => b.after.status !== 'stale').map(dated);
+  // Known once any debt has a balance on both dates and none is too old; carried-forward debts add $0.
+  const comparable = balanceChanges.some((b) => b.side === 'liability' && b.before.cents !== null && b.after.cents !== null);
+  const debtChange = !comparable || tooOld.length > 0 ? null : sumCents(debtChanges);
   const promo = promoTrackers(ledger)[0];
 
   const dataQuality: WeeklyReview['dataQuality'] = [];
@@ -103,6 +144,11 @@ export function weeklyReview(db: Db, ledger: Ledger): WeeklyReview {
     if (figure?.status === 'unknown' && account.role !== 'asset') dataQuality.push({ label: accountLabel(account), detail: figure.explanation ?? 'Balance unknown.' });
   }
   for (const conflict of conflictsFor(ledger)) dataQuality.push({ label: `${conflict.accountLabel} ${conflict.keyLabel.toLowerCase()}`, detail: `Conflict: ${conflict.terms.map((term) => term.display).join(' vs ')}.` });
+  const recent = ledger.coverage.range(ledger.today, ledger.today);
+  if (ledger.coverage.through !== null && recent.status !== 'complete') {
+    dataQuality.push({ label: 'Transactions', detail: recent.status === 'none' ? `None after ${formatShortDate(ledger.coverage.through)}. Spending since then is unknown.` : (recent.note ?? 'Incomplete.') });
+  }
+  dataQuality.push(...unmatchedCommitments(ledger));
   const uncategorized = ledger.classified.filter((row) => row.treatment === 'uncategorized' && row.txn.date >= addDays(ledger.today, -60)).length;
   if (uncategorized > 0) dataQuality.push({ label: 'Uncategorized', detail: `${uncategorized} transaction${uncategorized === 1 ? '' : 's'} in the last 60 days.` });
 
@@ -137,13 +183,13 @@ export function weeklyReview(db: Db, ledger: Ledger): WeeklyReview {
 
   const significantReasons: string[] = [];
   const thresholds = ledger.settings.review;
-  if (typicalOut !== null && typicalOut > 0) {
+  if (coverage.status === 'complete' && typicalOut !== null && typicalOut > 0) {
     const ratio = ratioBasisPoints(absCents(subCents(totals.out, typicalOut)), typicalOut) ?? 0;
     if (ratio >= thresholds.detailedSpendingChangeBps) significantReasons.push(`spending differs from a typical week by ${formatPercentFromBasisPoints(ratio)}`);
   }
   const bigBalance = balanceChanges.find((b) => b.change !== null && absCents(b.change) >= thresholds.detailedBalanceChangeCents);
   if (bigBalance?.change) significantReasons.push(`${bigBalance.label} changed by ${formatMoney(absCents(bigBalance.change))}`);
-  if (absCents(subCents(debtAfter, debtBefore)) >= thresholds.detailedDebtChangeCents) significantReasons.push('debt changed by more than the debt threshold');
+  if (debtChange !== null && absCents(debtChange) >= thresholds.detailedDebtChangeCents) significantReasons.push('debt changed by more than the debt threshold');
   if (attention.some((a) => a.severity === 'high' && (a.kind === 'relink' || a.kind === 'promo_off_pace'))) significantReasons.push('a high-severity item needs attention');
 
   const netWorth = overview(db, ledger).netWorth.total;
@@ -152,23 +198,30 @@ export function weeklyReview(db: Db, ledger: Ledger): WeeklyReview {
     weekEnd: end,
     generatedOn: ledger.today,
     lastReview: lastReview ? { weekEnd: lastReview.weekEnd, completedAt: lastReview.completedAt } : null,
-    moneyIn: totals.moneyIn,
-    moneyOut: totals.out,
+    coverage,
+    moneySource: known ? moneySource(ledger) : null,
+    moneyIn: known ? totals.moneyIn : null,
+    moneyOut: known ? totals.out : null,
     typicalIn,
     typicalOut,
-    irregularIn: totals.irregular,
-    transfersOut: totals.transfersOut,
-    loanPayments: totals.loanPayments,
+    typicalWeeks: previousWeeks.length,
+    irregularIn: known ? totals.irregular : cents(0),
+    transfersOut: known ? totals.transfersOut : null,
+    loanPayments: known ? totals.loanPayments : null,
     topSpends,
     budget: {
       month,
+      coverage: budgets.coverage,
       spent: budgets.totals.spent,
+      budgetedSpent: budgets.totals.budgetedSpent,
       budget: budgets.lines.some((l) => l.budget !== null) ? budgets.totals.budget : null,
-      overCategories: budgets.lines.filter((l) => l.status === 'over').map((l) => ({ categoryId: l.categoryId, spent: l.spent, available: l.available ?? cents(0) })),
+      overCategories: budgets.lines.filter((l) => l.status === 'over').map((l) => ({ categoryId: l.categoryId, spent: l.spent ?? cents(0), available: l.available ?? cents(0) })),
     },
     debt: {
       total: debt.total,
-      change: subCents(debtAfter, debtBefore),
+      change: debtChange,
+      carriedForward,
+      tooOld,
       promo: promo ? { label: promo.accountLabel, status: PROMO_STATUS[promo.status] ?? promo.status, requiredPayment: promo.requiredPayment } : null,
     },
     balanceChanges,

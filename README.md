@@ -102,8 +102,8 @@ doesn’t report (promo expiry, loan rates).
   minimum payment, due day, maturity…) with its evidence. When two sources disagree (e.g. a rate
   reported by Plaid vs. the loan disclosure), the account shows **Conflict** until you choose
   **Use this** on the correct value; the other stays on record as superseded.
-- Staleness: linked balances after 3 days, manual balances after 30, manual terms after 90
-  (Settings → Thresholds).
+- Staleness: linked and manual balances after 31 days, manual terms after 90 (Settings →
+  Thresholds). Until then a balance counts as current but shows its date when it isn't today's.
 
 ### Your household file
 
@@ -135,6 +135,11 @@ you set by hand is never overwritten by a rule.
 previewed first; duplicates are detected by a stable hash (or OFX `FITID`), so importing the same
 file twice adds nothing. Each import can be undone as a batch from the history list.
 
+The preview also shows which dates the file covers. They default to its first and last transaction;
+if a statement ran longer, set **Covers through** to its end date. Days between two files that neither
+covers show as missing, so use the statement's own dates when you import month by month. Anything
+outside the covered dates is shown as **Unknown**, never as `$0.00`.
+
 It also accepts the **ChatGPT dashboard JSON export** (`schemaVersion` 1). One file updates balances,
 account details, holdings, transactions and categories for every account it matches by last 4 digits.
 
@@ -147,7 +152,10 @@ account details, holdings, transactions and categories for every account it matc
 
 - **Settings → Data → Download SQLite backup** downloads a complete copy of the database.
 - **Restore from backup…** replaces all data with a backup file after confirmation. The current
-  database is first saved next to it as `finance.sqlite.before-restore-<timestamp>`.
+  database is first saved next to it as `finance.sqlite.before-restore-<timestamp>`. If the restore
+  works but the update that follows it fails, it is still reported as restored, with a warning. If
+  the backup can't be put in place or opened, the current data is reopened (or put back from the
+  safety copy) and the restore is reported as not done.
 - **Export JSON / Transactions CSV / Accounts CSV** for use elsewhere (money is integer cents in
   JSON and decimal strings in CSV; Plaid tokens are never included).
 - You can also stop the app and copy `data/finance.sqlite` yourself.

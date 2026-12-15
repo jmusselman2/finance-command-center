@@ -110,8 +110,8 @@ function PreferencesCard({ settings }: { settings: AppSettings }) {
           </fieldset>
           <SwitchRow
             id="sts-emergency"
-            label="Hold back the emergency reserve in Safe to spend"
-            description="Subtracts the part of the reserve target not already held in a dedicated reserve account."
+            label="Show the emergency reserve gap next to Safe to spend"
+            description="How far your dedicated reserve accounts are from the target. It is shown separately and never subtracted."
             checked={draft.safeToSpend.includeEmergencyReserve}
             onCheckedChange={(v) => set('safeToSpend', { includeEmergencyReserve: v })}
           />
@@ -410,10 +410,12 @@ function DataCard() {
     setRestoring(true);
     try {
       const response = await fetch('/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() });
-      const body = (await response.json()) as { error?: string };
+      const body = (await response.json()) as { error?: string; warning?: string };
       if (!response.ok) throw new Error(body.error ?? 'Restore failed.');
-      notify('success', 'Backup restored. Reloading…');
-      window.setTimeout(() => window.location.reload(), 800);
+      // A warning stays on screen until the reload, with time to read it.
+      const reloadInMs = body.warning ? 8000 : 800;
+      notify('success', body.warning ? `${body.warning} Reloading…` : 'Backup restored. Reloading…', body.warning ? reloadInMs : undefined);
+      window.setTimeout(() => window.location.reload(), reloadInMs);
     } catch (error) {
       notify('error', error instanceof Error ? error.message : 'Restore failed.');
     } finally {

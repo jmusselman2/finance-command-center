@@ -1,9 +1,11 @@
+import { eq } from 'drizzle-orm';
 import {
   addDays,
   addMonthsToKey,
   daysBetween,
   daysInMonth,
   endOfMonth,
+  formatLongDate,
   formatShortDate,
   monthKey,
   monthRange,
@@ -13,16 +15,18 @@ import {
 } from '@shared/dates/calendar';
 import { daysLeftInMonth } from '@shared/domain/budgets';
 import { monthlyCashFlow } from '@shared/domain/cashflow';
-import { computeNetWorth, isCounted, netWorthSeries } from '@shared/domain/networth';
+import { recordedRange, totalChange } from '@shared/domain/balanceChange';
+import { computeNetWorth, isCounted } from '@shared/domain/networth';
 import { computeSafeToSpend } from '@shared/domain/safeToSpend';
-import { isOccurrencePaid, occurrencesBetween, type Occurrence } from '@shared/domain/schedule';
-import { cents, divideCentsFloor, formatMoney, minCents, multiplyCents, negCents, ratioBasisPoints, subCents, sumCents, type Cents } from '@shared/money/cents';
+import { isOccurrencePaid, matchesCommitment, occurrencesBetween, paymentWindowStart, type Occurrence } from '@shared/domain/schedule';
+import { cents, formatMoney, minCents, negCents, ratioBasisPoints, sumCents, type Cents } from '@shared/money/cents';
 import { basisPointsToPercent } from '@shared/money/rates';
 import type { AttentionItem, Overview, SafeToSpend, TimelineEvent } from '@shared/schemas/api';
 import type { Db } from '../db/client';
+import * as t from '../db/schema';
 import { listInstitutions, listSnapshots } from '../db/repo';
 import { spendingByMonth, totalFor } from './aggregates';
-import { budgetEntries, budgetsResponse, sinkingFunds } from './budgets';
+import { budgetsResponse, sinkingFunds } from './budgets';
 import { debtTotal, promoTrackers } from './debt';
 import { emergencyTarget } from './goals';
 import { accountLabel, marginFor, type Ledger } from './ledger';
@@ -36,8 +40,20 @@ interface Obligation {
   amount: Cents;
   approximate: boolean;
   kind: TimelineEvent['kind'];
-  paid: boolean;
+  /** Null = transactions don't cover the payment window, so there is no telling. */
+  paid: boolean | null;
   dueUnknown: boolean;
+}
+
+/**
+ * Seeing a payment proves it was made. Not seeing one proves nothing unless the account it would
+ * come from is covered from the start of the payment window to today.
+ */
+function paymentStatus(ledger: Ledger, seen: boolean, windowStart: CalendarDate, accountId: string | null): boolean | null {
+  if (seen) return true;
+  if (windowStart > ledger.today) return false;
+  const coverage = accountId !== null && ledger.coverage.windows.has(accountId) ? ledger.coverage.accounts([accountId], windowStart, ledger.today) : ledger.coverage.range(windowStart, ledger.today);
+  return coverage.status === 'complete' ? false : null;
 }
 
 /** Bills, loan payments, giving and card payments between from (inclusive) and to (exclusive). */
@@ -53,7 +69,7 @@ export function obligationsBetween(ledger: Ledger, from: CalendarDate, to: Calen
       amount: occurrence.amount,
       approximate: occurrence.approximate,
       kind: commitment.kind === 'loan_payment' ? 'loan_payment' : commitment.kind === 'giving' ? 'giving' : commitment.kind === 'transfer' ? 'transfer' : 'bill',
-      paid: isOccurrencePaid(occurrence, commitment, ledger.transactions, ledger.today),
+      paid: paymentStatus(ledger, isOccurrencePaid(occurrence, commitment, ledger.transactions, ledger.today), paymentWindowStart(occurrence.date), commitment.fromAccountId),
       dueUnknown: false,
     });
   }
@@ -62,8 +78,8 @@ export function obligationsBetween(ledger: Ledger, from: CalendarDate, to: Calen
     if (commitment.cadence !== 'monthly' || commitment.dayOfMonth !== null) continue;
     const monthStart = startOfMonth(ledger.today);
     const occurrence: Occurrence = { commitmentId: commitment.id, name: commitment.name, date: endOfMonth(ledger.today), amount: commitment.amount, approximate: commitment.approximate, kind: commitment.kind, essential: commitment.essential, nonNegotiable: commitment.nonNegotiable };
-    const pattern = new RegExp((commitment.matchPattern ?? commitment.payee).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
-    const paid = ledger.transactions.some((tx) => tx.amount < 0 && tx.date >= monthStart && tx.date <= ledger.today && pattern.test(`${tx.merchantName} ${tx.description}`));
+    const seen = ledger.transactions.some((tx) => tx.amount < 0 && tx.date >= monthStart && tx.date <= ledger.today && matchesCommitment(commitment, tx));
+    const paid = paymentStatus(ledger, seen, monthStart, commitment.fromAccountId);
     if (from <= ledger.today) result.push({ label: `${commitment.name} (due date not set)`, date: from, amount: occurrence.amount, approximate: commitment.approximate, kind: commitment.kind === 'loan_payment' ? 'loan_payment' : 'bill', paid, dueUnknown: true });
   }
   // Credit card payments due in the window.
@@ -76,7 +92,8 @@ export function obligationsBetween(ledger: Ledger, from: CalendarDate, to: Calen
     const minimum = amountTerm(ledger, account.id, 'minimum_payment');
     const amount = promo?.plannedMonthlyPayment ?? (promo ? minimum : statement ?? minimum);
     if (amount === null || amount <= 0) continue;
-    const paid = ledger.transactions.some((tx) => tx.accountId === account.id && tx.amount > 0 && tx.transferMatchId !== null && daysBetween(tx.date, due) <= 20 && tx.date <= ledger.today);
+    const seen = ledger.transactions.some((tx) => tx.accountId === account.id && tx.amount > 0 && tx.transferMatchId !== null && daysBetween(tx.date, due) <= 20 && tx.date <= ledger.today);
+    const paid = paymentStatus(ledger, seen, addDays(due, -20), account.id);
     result.push({ label: `${account.institutionName} ${account.name} payment`, date: due, amount, approximate: false, kind: 'card_payment', paid, dueUnknown: false });
   }
   return result.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.label.localeCompare(b.label)));
@@ -84,10 +101,9 @@ export function obligationsBetween(ledger: Ledger, from: CalendarDate, to: Calen
 
 export function safeToSpend(db: Db, ledger: Ledger): SafeToSpend {
   const nextPayday = ledger.payday?.nextPayday ?? null;
-  const pool = ledger.accounts
-    .filter((a) => isCounted(a) && a.includeInSafeToSpend && a.side === 'asset')
-    .map((a) => ({ label: accountLabel(a), figure: ledger.figures.get(a.id) ?? { status: 'unknown' as const, cents: null, explanation: 'No balance', provenance: null, staleDays: null } }));
-  const obligations = nextPayday ? obligationsBetween(ledger, ledger.today, nextPayday).filter((o) => !o.paid) : [];
+  const poolAccounts = ledger.accounts.filter((a) => isCounted(a) && a.includeInSafeToSpend && a.side === 'asset');
+  const pool = poolAccounts.map((a) => ({ label: accountLabel(a), figure: ledger.figures.get(a.id) ?? { status: 'unknown' as const, cents: null, explanation: 'No balance', provenance: null, staleDays: null } }));
+  const obligations = nextPayday ? obligationsBetween(ledger, ledger.today, nextPayday).filter((o) => o.paid !== true) : [];
   const funds = sinkingFunds(db, ledger);
   const reserves = funds
     .filter((f) => f.fundedSource === 'accrual' && f.accruedToDate !== null)
@@ -95,7 +111,7 @@ export function safeToSpend(db: Db, ledger: Ledger): SafeToSpend {
     .filter((f) => !(f.dueDate && nextPayday && f.dueDate >= ledger.today && f.dueDate < nextPayday))
     .map((f) => ({ label: f.name, accrued: f.accruedToDate ?? cents(0) }));
   const includeEmergency = ledger.settings.safeToSpend.includeEmergencyReserve;
-  const target = includeEmergency ? emergencyTarget(ledger).target : cents(0);
+  const poolCoverage = ledger.coverage.accounts(poolAccounts.map((a) => a.id), ledger.today, ledger.today);
   const held = ledger.accounts
     .filter((a) => isCounted(a) && a.includeInEmergencyReserve && !a.includeInSafeToSpend && a.role !== 'crypto')
     .map((a) => ({ label: `${a.name}`, figure: ledger.figures.get(a.id) ?? { status: 'unknown' as const, cents: null, explanation: 'No balance', provenance: null, staleDays: null } }));
@@ -103,21 +119,14 @@ export function safeToSpend(db: Db, ledger: Ledger): SafeToSpend {
     today: ledger.today,
     nextPayday,
     pool,
-    obligations: obligations.map((o) => ({ label: o.label, date: o.date, amount: o.amount, approximate: o.approximate })),
+    transactionsGap: poolCoverage.status === 'complete' ? null : (poolCoverage.note ?? 'Recent transactions are missing.'),
+    obligations: obligations.map((o) => ({ label: o.label, date: o.date, amount: o.amount, approximate: o.approximate, paid: o.paid === null ? null : false })),
     sinkingReserves: reserves,
-    emergencyTarget: target,
-    emergencyHeldElsewhere: includeEmergency ? held : [],
+    emergency: includeEmergency ? { target: emergencyTarget(ledger).target, heldElsewhere: held } : null,
   });
-  return { figure: result.figure, nextPayday: result.nextPayday, daysUntilPayday: result.daysUntilPayday, lines: result.lines };
+  return result;
 }
 
-function netWorthChange(db: Db, ledger: Ledger, current: Cents): Cents | null {
-  const then = addDays(ledger.today, -30);
-  const [point] = netWorthSeries(ledger.accounts, listSnapshots(db), [then]);
-  if (!point) return null;
-  const hadData = listSnapshots(db).some((s) => s.date <= then);
-  return hadData ? subCents(current, point.net) : null;
-}
 
 export function attentionItems(db: Db, ledger: Ledger, safe: SafeToSpend): AttentionItem[] {
   const items: AttentionItem[] = [];
@@ -137,6 +146,24 @@ export function attentionItems(db: Db, ledger: Ledger, safe: SafeToSpend): Atten
         100,
       );
     }
+  }
+  const recent = ledger.coverage.range(ledger.today, ledger.today);
+  if (ledger.coverage.through !== null && recent.status !== 'complete') {
+    // Data up to a month old is good enough for a rough snapshot: within the balance staleness cutoff
+    // (31 days by default) the gap is low priority; past it, it is the first thing to fix.
+    const cutoff = Math.max(ledger.staleness.linkedBalanceDays, ledger.staleness.manualBalanceDays);
+    const overdue = recent.status === 'none' && daysBetween(ledger.coverage.through, ledger.today) > cutoff;
+    add(
+      {
+        id: 'data-gap',
+        kind: 'data_gap',
+        severity: overdue ? 'high' : 'low',
+        title: recent.status === 'none' ? `Transactions stop at ${formatShortDate(ledger.coverage.through)}` : 'Some accounts have no recent transactions',
+        reason: recent.status === 'none' ? 'Spending, paid bills and pace since then are unknown, not zero.' : (recent.note ?? ''),
+        action: { label: 'Import', href: '/import' },
+      },
+      overdue ? 95 : 35,
+    );
   }
   for (const conflict of conflictsFor(ledger)) {
     add(
@@ -167,11 +194,24 @@ export function attentionItems(db: Db, ledger: Ledger, safe: SafeToSpend): Atten
         },
         85,
       );
+    } else if (promo.status === 'insufficient_history' && promo.requiredPayment !== null) {
+      // The deadline and the payment it takes are known even when the pace isn't.
+      add(
+        {
+          id: `promo-${promo.promoId}`,
+          kind: 'promo_off_pace',
+          severity: 'medium',
+          title: `Promo on ${promo.accountLabel} ends ${formatLongDate(promo.expiresOn)}`,
+          reason: `Needs ${formatMoney(promo.requiredPayment)} a month to clear it by then. Not enough history to judge your pace.`,
+          action: { label: 'Open promo tracker', href: '/debt#promo' },
+        },
+        85,
+      );
     }
   }
   const nextPayday = safe.nextPayday;
   if (nextPayday) {
-    const due = obligationsBetween(ledger, ledger.today, nextPayday).filter((o) => !o.paid && !o.dueUnknown);
+    const due = obligationsBetween(ledger, ledger.today, nextPayday).filter((o) => o.paid === false && !o.dueUnknown);
     due.slice(0, 3).forEach((o) => {
       add(
         {
@@ -190,7 +230,8 @@ export function attentionItems(db: Db, ledger: Ledger, safe: SafeToSpend): Atten
   if (daysLeft > ledger.settings.attention.budgetMinDaysLeft) {
     const budgets = budgetsResponse(db, ledger, monthKey(ledger.today));
     for (const line of budgets.lines) {
-      if (line.usedBps === null || line.usedBps < ledger.settings.attention.budgetWarnBps || line.categoryId === 'giving') continue;
+      if (line.categoryId === 'giving') continue;
+      if (line.status !== 'over' && (line.usedBps === null || line.usedBps < ledger.settings.attention.budgetWarnBps)) continue;
       // Fixed monthly bills (rent, utilities) reach 100% by design once paid; flag them only when over.
       const fixedBill = ledger.commitments.some((c) => c.cadence === 'monthly' && c.categoryId === line.categoryId);
       if (fixedBill && line.status !== 'over') continue;
@@ -200,11 +241,15 @@ export function attentionItems(db: Db, ledger: Ledger, safe: SafeToSpend): Atten
           id: `budget-${line.categoryId}`,
           kind: 'budget_over',
           severity: line.status === 'over' ? 'medium' : 'low',
-          title: line.status === 'over' ? `${name} is over budget` : `${name} is at ${Math.floor(basisPointsToPercent(line.usedBps))}% of budget`,
-          reason: `${formatMoney(line.spent)} of ${formatMoney(line.available ?? cents(0))} with ${daysLeft} days left in the month.`,
+          title: line.status === 'over' ? `${name} is over budget` : `${name} is at ${Math.floor(basisPointsToPercent(line.usedBps ?? 0))}% of budget`,
+          // No percent when the month is only partly covered: the seen spending is all that is known.
+          reason:
+            line.usedBps === null
+              ? `${formatMoney(line.spent ?? cents(0))} seen in the dates covered, of ${formatMoney(line.available ?? cents(0))}, with ${daysLeft} days left in the month.`
+              : `${formatMoney(line.spent ?? cents(0))} of ${formatMoney(line.available ?? cents(0))} with ${daysLeft} days left in the month.`,
           action: { label: 'Review budget', href: '/budgets' },
         },
-        60 + line.usedBps / 10000,
+        60 + (line.usedBps ?? 10000) / 10000,
       );
     }
   }
@@ -295,6 +340,22 @@ export function attentionItems(db: Db, ledger: Ledger, safe: SafeToSpend): Atten
       45,
     );
   }
+  // Only rows the review list can show: a merged-away copy's rows aren't counted anywhere.
+  const counted = new Set(ledger.transactions.map((tx) => tx.id));
+  const flagsToCheck = db.select({ id: t.transactions.id }).from(t.transactions).where(eq(t.transactions.irregularReviewPending, true)).all().filter((r) => counted.has(r.id)).length;
+  if (flagsToCheck > 0) {
+    add(
+      {
+        id: 'irregular-review',
+        kind: 'irregular_review',
+        severity: 'low',
+        title: `${flagsToCheck} irregular-income flag${flagsToCheck === 1 ? '' : 's'} to check`,
+        reason: 'Set before the app recorded who set a flag, so some may have been set automatically. Irregular deposits are left out of typical income and payday detection.',
+        action: { label: 'Review', href: '/transactions?irregular-review=1' },
+      },
+      31,
+    );
+  }
   const since = addDays(ledger.today, -60);
   const uncategorized = ledger.classified.filter((row) => row.treatment === 'uncategorized' && row.txn.date >= since);
   if (uncategorized.length > 0) {
@@ -319,60 +380,75 @@ export function overview(db: Db, ledger: Ledger): Overview {
   const safe = safeToSpend(db, ledger);
   const month = monthKey(ledger.today);
   const spending = spendingByMonth(ledger);
+  const monthCoverage = ledger.coverage.month(month);
   const spent = totalFor(spending.get(month));
   const pendingIncluded = sumCents(ledger.classified.filter((row) => row.txn.pending && monthKey(row.txn.date) === month).map((row) => row.spending));
-  const entries = budgetEntries(db).filter((b) => b.month === month);
-  const budget = entries.length > 0 ? sumCents(entries.map((b) => b.amount)) : null;
   const { year, month: m, day } = parts(ledger.today);
   const days = daysInMonth(year, m);
-  // Pace: variable categories accrue evenly through the month; fixed bills count as spent when paid.
+  // The month's budget comes from its budget lines, as on the Budgets page: a budget the page
+  // doesn't show doesn't count, and only spending in budgeted categories is measured against it.
   const budgetLines = budgetsResponse(db, ledger, month).lines.filter((l) => l.budget !== null);
+  const budget = budgetLines.length > 0 ? sumCents(budgetLines.map((l) => l.budget ?? cents(0))) : null;
+  const budgetedSpent = budget === null || monthCoverage.status === 'none' ? null : sumCents(budgetLines.map((l) => l.spent ?? cents(0)));
+  // A rollover whose carry is unknown makes the month's amount unknown: no pace and no verdict.
+  const amountUnknown = budgetLines.some((l) => l.available === null);
+  // Pace: variable categories accrue evenly through the month; fixed bills count as spent when paid.
   const paceTarget =
-    budget === null
+    budget === null || monthCoverage.status !== 'complete' || amountUnknown
       ? null
-      : budgetLines.length > 0
-        ? sumCents(budgetLines.map((l) => l.paceTarget ?? minCents(l.spent, l.available ?? l.spent)))
-        : divideCentsFloor(multiplyCents(budget, day), days);
+      : sumCents(budgetLines.map((l) => l.paceTarget ?? minCents(l.spent ?? cents(0), l.available ?? l.spent ?? cents(0))));
+  // What can be spent this month: the budgets plus what rolled over into them, as on the Budgets page.
+  const available = budget === null || amountUnknown ? null : sumCents(budgetLines.map((l) => l.available ?? cents(0)));
   let paceStatus: Overview['monthSpending']['paceStatus'] = 'no_budget';
-  if (budget !== null && paceTarget !== null) {
-    if (spent > budget) paceStatus = 'over';
-    else paceStatus = (ratioBasisPoints(spent, paceTarget > 0 ? paceTarget : cents(1)) ?? 0) > 10500 ? 'over_pace' : 'on_pace';
+  // Partly covered: "over" when the spending already seen is more than what's available; otherwise unknown.
+  if (budget !== null && (available === null || budgetedSpent === null)) paceStatus = 'unknown';
+  else if (available !== null && budgetedSpent !== null && monthCoverage.status !== 'complete') paceStatus = budgetedSpent > available ? 'over' : 'unknown';
+  else if (available !== null && budgetedSpent !== null && paceTarget !== null) {
+    if (budgetedSpent > available) paceStatus = 'over';
+    else paceStatus = (ratioBasisPoints(budgetedSpent, paceTarget > 0 ? paceTarget : cents(1)) ?? 0) > 10500 ? 'over_pace' : 'on_pace';
   }
   const debt = debtTotal(ledger);
   const prevMonthEnd = endOfMonth(addDays(startOfMonth(ledger.today), -1));
-  const debtSeries = netWorthSeries(ledger.accounts, listSnapshots(db), [prevMonthEnd])[0];
+  const snapshots = listSnapshots(db);
+  const figuresOf = (accounts: typeof ledger.accounts) => accounts.filter(isCounted).flatMap((a) => ledger.figures.get(a.id) ?? []);
   const months = monthRange(addMonthsToKey(month, -11), month);
-  const flows = monthlyCashFlow(ledger.classified, ledger.categories, months);
+  const flows = monthlyCashFlow(ledger.classified, ledger.categories, months, ledger.coverage.month);
   const categorySpending = [...(spending.get(month) ?? new Map<string, Cents>()).entries()]
     .filter(([, value]) => value > 0)
     .sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0))
     .map(([categoryId, value]) => ({ categoryId, cents: value }));
   const horizon = addDays(ledger.today, 30);
-  const timeline: TimelineEvent[] = obligationsBetween(ledger, ledger.today, horizon)
+  const upcoming = obligationsBetween(ledger, ledger.today, horizon);
+  const timeline: TimelineEvent[] = upcoming
     .filter((o) => !o.dueUnknown)
     .map((o) => ({ date: o.date, kind: o.kind, label: o.label, amount: o.amount, approximate: o.approximate, paid: o.paid }));
   for (const payday of ledger.payday?.upcoming ?? []) {
     if (payday <= horizon) timeline.push({ date: payday, kind: 'payday', label: 'Payday', amount: ledger.paycheckConfig?.netAmount ?? null, approximate: true, paid: false });
   }
+  const undated = upcoming.filter((o) => o.dueUnknown).map((o) => ({ kind: o.kind, label: o.label.replace(' (due date not set)', ''), amount: o.amount, approximate: o.approximate, paid: o.paid }));
   timeline.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.kind === 'payday' ? -1 : 1));
   return {
+    dataSpan: { from: ledger.coverage.from, through: ledger.coverage.through },
     netWorth: {
       total: { ...worth.assets, cents: worth.net, unknownCount: worth.unknownCount, staleCount: worth.staleCount, inferredCount: worth.assets.inferredCount + worth.liabilities.inferredCount, unknownLabels: [...worth.assets.unknownLabels, ...worth.liabilities.unknownLabels] },
       assets: worth.assets,
       liabilities: worth.liabilities,
       net: worth.net,
-      change30d: netWorthChange(db, ledger, worth.net),
+      recorded: recordedRange(figuresOf(ledger.accounts)),
+      change: totalChange(ledger.accounts, snapshots, addDays(ledger.today, -30), 'net_worth'),
     },
     safeToSpend: safe,
-    monthSpending: { month, spent, pendingIncluded, budget, paceTarget, paceStatus, dayOfMonth: day, daysInMonth: days },
+    monthSpending: { month, coverage: monthCoverage, spent: monthCoverage.status === 'none' ? null : spent, pendingIncluded, budget, budgetedSpent, available, paceTarget, paceStatus, dayOfMonth: day, daysInMonth: days },
     debt: {
       total: debt.total,
-      changeThisMonth: debtSeries && listSnapshots(db).some((s) => s.date <= prevMonthEnd) ? subCents(debt.total.cents, debtSeries.liabilities) : null,
+      recorded: recordedRange(figuresOf(ledger.accounts.filter((a) => a.side === 'liability'))),
+      change: totalChange(ledger.accounts, snapshots, prevMonthEnd, 'owed'),
       marginExcluded: debt.margin,
     },
     attention: attentionItems(db, ledger, safe),
     cashFlow: flows,
     categorySpending,
     timeline,
+    undated,
   };
 }

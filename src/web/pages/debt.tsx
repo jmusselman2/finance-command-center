@@ -76,7 +76,7 @@ function PromoTracker({ promo }: { promo: PromoTrackerDto }) {
           <StatRow label="Expires" value={<span className="tabular">{formatLongDate(promo.expiresOn)}</span>} hint={promo.daysLeft >= 0 ? `${promo.daysLeft} days left` : `${-promo.daysLeft} days ago`} />
           <StatRow label="Remaining promo balance" value={<FigureValue figure={promo.remaining} />} hint={promo.remaining.provenance?.confidence === 'inferred' ? 'Estimated from the card balance' : undefined} />
           <StatRow label="Total card balance" value={<FigureValue figure={promo.totalCardBalance} />} hint={`Original ${formatMoney(promo.originalAmount)} + ${formatMoney(promo.fee)} fee`} />
-          <StatRow label="Recent average payment" value={promo.recentAveragePayment === null ? <span className="text-fg-3">No history</span> : <Money cents={promo.recentAveragePayment} tone="plain" />} hint="Last 3 full months" />
+          <StatRow label="Recent average payment" value={promo.recentAveragePayment === null ? <UnknownValue reason={`Needs 2 fully covered months of this card’s transactions; has ${promo.historyMonths}.`} /> : <Money cents={promo.recentAveragePayment} tone="plain" />} hint={promo.recentAveragePayment === null ? 'Not enough history' : `Last ${promo.historyMonths} full months`} />
           <StatRow label="Recent new purchases" value={promo.recentAveragePurchases === null ? <span className="text-fg-3">—</span> : <Money cents={promo.recentAveragePurchases} tone="plain" />} hint="Average per month on this card" />
           <StatRow label="Effective paydown" value={promo.effectivePromoPaydown === null ? <span className="text-fg-3">—</span> : <Money cents={promo.effectivePromoPaydown} tone="plain" />} hint="Payment minus new purchases" />
           <StatRow label="Projected at expiry" value={promo.projectedBalanceAtExpiry === null ? <span className="text-fg-3">—</span> : <Money cents={promo.projectedBalanceAtExpiry} tone="plain" className={promo.projectedBalanceAtExpiry > 0 ? 'text-negative' : 'text-positive'} />} hint="At the recent paydown pace" />
@@ -168,9 +168,11 @@ function Planner({ data }: { data: DebtResponse }) {
   }, [strategy, extra, order, assumedApr, aprValid, data.planner.debts.length]);
   const selected = result?.results.find((r) => r.strategy === strategy);
   const debts = data.planner.debts;
+  const omitted = data.planner.excluded.filter((x) => !x.intentional);
+  const intentional = data.planner.excluded.filter((x) => x.intentional);
   const chartRows = useMemo(() => (selected?.series ?? []).map((p) => ({ month: p.month, ...p.balances })), [selected]);
   if (debts.length === 0) {
-    return <EmptyState icon={CalendarClock} title="Nothing to plan" body="No carried balances with a known rate and payment. Paid-in-full cards and margin are excluded." />;
+    return <EmptyState icon={CalendarClock} title="Nothing to plan yet" body={omitted.length > 0 ? `Missing information for: ${omitted.map((x) => `${x.label} (${x.reason.replace(/\.$/u, '').toLowerCase()})`).join(', ')}.` : 'No carried balances with a known rate and payment. Paid-in-full cards and margin are excluded.'} />;
   }
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -238,8 +240,8 @@ function Planner({ data }: { data: DebtResponse }) {
               {d.aprNote ? ` (${d.aprNote})` : ''}
             </p>
           ))}
-          {data.planner.excluded.length > 0 ? <p className="mt-2 font-medium text-fg-2">Excluded</p> : null}
-          {data.planner.excluded.map((x) => (
+          {intentional.length > 0 ? <p className="mt-2 font-medium text-fg-2">Doesn’t need a plan</p> : null}
+          {intentional.map((x) => (
             <p key={x.label}>
               {x.label}: {x.reason}
             </p>
@@ -248,6 +250,22 @@ function Planner({ data }: { data: DebtResponse }) {
       </div>
       <div className="flex flex-col gap-6 lg:col-span-8">
         {error ? <p className="text-body text-negative">{error}</p> : null}
+        {omitted.length > 0 ? (
+          <div className="rounded-md border border-border bg-warning-soft px-4 py-3 text-body text-fg" role="note">
+            <p className="font-medium">These results leave out {omitted.length === 1 ? 'a debt' : `${omitted.length} debts`}, so they are not a debt-free date.</p>
+            <ul className="mt-2 flex flex-col gap-1">
+              {omitted.map((x) => (
+                <li key={x.accountId}>
+                  <Link className="underline underline-offset-4" to={`/accounts?account=${x.accountId}`}>
+                    {x.label}
+                  </Link>
+                  : {x.balance === null ? '' : `${formatMoney(x.balance)}. `}
+                  {x.reason}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[420px] text-body">
             <caption className="sr-only">Strategy comparison</caption>
@@ -255,7 +273,7 @@ function Planner({ data }: { data: DebtResponse }) {
               <tr className="text-caption text-fg-3">
                 <th scope="col" className="py-2 text-left font-medium">Strategy</th>
                 <th scope="col" className="py-2 text-right font-medium">Total interest</th>
-                <th scope="col" className="py-2 text-right font-medium">Debt-free</th>
+                <th scope="col" className="py-2 text-right font-medium">{omitted.length > 0 ? 'Included debts paid off' : 'Debt-free'}</th>
                 <th scope="col" className="py-2 text-right font-medium">Total paid</th>
               </tr>
             </thead>

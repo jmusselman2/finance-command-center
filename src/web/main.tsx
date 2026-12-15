@@ -1,12 +1,14 @@
 import '@fontsource-variable/inter';
 import './styles/index.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { lazy, StrictMode, Suspense } from 'react';
+import { lazy, StrictMode, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router';
+import { TodayContext } from './components/money';
 import { AppShell } from './components/shell';
 import { PageSkeleton } from './components/states';
 import { TooltipProvider } from './components/ui/tooltip';
+import { useMeta } from './lib/api';
 import { ThemeProvider } from './lib/theme';
 import { ToastProvider } from './lib/toast';
 import { OverviewPage } from './pages/overview';
@@ -35,11 +37,18 @@ const queryClient = new QueryClient({
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root');
 
+/** Lets figure badges say when a balance is from, relative to the app's today. */
+function TodayProvider({ children }: { children: ReactNode }) {
+  const { data } = useMeta();
+  return <TodayContext.Provider value={data?.today ?? null}>{children}</TodayContext.Provider>;
+}
+
 createRoot(root).render(
   <StrictMode>
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={150}>
+          <TodayProvider>
           <ToastProvider>
             <BrowserRouter>
               <AppShell>
@@ -65,6 +74,7 @@ createRoot(root).render(
               </AppShell>
             </BrowserRouter>
           </ToastProvider>
+          </TodayProvider>
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>

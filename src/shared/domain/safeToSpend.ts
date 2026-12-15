@@ -1,13 +1,17 @@
 /**
  * Safe to spend until next payday =
  *     cash in the safe-to-spend accounts (default: main checking + main savings)
- *   − bills and transfers due before the next paycheck that are not yet paid
- *   − sinking-fund reserves accrued to date (money already set aside in these accounts)
- *   − the part of the emergency-reserve target NOT already held in dedicated reserve accounts
+ *   − bills and transfers due before the next paycheck that are not known to be paid
+ *   − planned sinking-fund set-asides to date
  *
- * Any unknown input makes the result unknown (never a guess presented as a number).
+ * The gap to the emergency-reserve target is reported beside it, never subtracted: a negative
+ * headline has to mean "not enough cash", not "savings below target".
+ *
+ * Any unknown input makes the result unknown (never a guess presented as a number). Old cash still
+ * gives a number, dated by the oldest balance, with a caveat: spending since then isn't in it, and
+ * bills nobody can confirm as paid are still subtracted, so it errs low rather than high.
  */
-import { daysBetween, formatShortDate, type CalendarDate } from '../dates/calendar';
+import { daysBetween, formatShortDate, minDate, type CalendarDate } from '../dates/calendar';
 import { cents, maxCents, negCents, subCents, sumCents, type Cents } from '../money/cents';
 import type { Figure } from '../schemas/primitives';
 import { derivedFigure, unknownFigure } from './provenance';
@@ -16,18 +20,30 @@ export interface SafeToSpendInput {
   today: CalendarDate;
   nextPayday: CalendarDate | null;
   pool: ReadonlyArray<{ label: string; figure: Figure }>;
-  obligations: ReadonlyArray<{ label: string; date: CalendarDate; amount: Cents; approximate: boolean }>;
+  /** Why the cash accounts' transactions don't reach today. Null when they do. */
+  transactionsGap: string | null;
+  /** `paid: null` = there is no data to tell. */
+  obligations: ReadonlyArray<{ label: string; date: CalendarDate; amount: Cents; approximate: boolean; paid: false | null }>;
   sinkingReserves: ReadonlyArray<{ label: string; accrued: Cents }>;
-  emergencyTarget: Cents | null;
-  /** Known balances of dedicated reserve accounts (never crypto, never the pool accounts). */
-  emergencyHeldElsewhere: ReadonlyArray<{ label: string; figure: Figure }>;
+  emergency: {
+    target: Cents | null;
+    /** Known balances of dedicated reserve accounts (never crypto, never the pool accounts). */
+    heldElsewhere: ReadonlyArray<{ label: string; figure: Figure }>;
+  } | null;
 }
 
 export interface SafeToSpendLine {
   label: string;
   detail: string | null;
   amount: Cents;
-  kind: 'cash' | 'obligation' | 'reserve' | 'emergency' | 'result';
+  kind: 'cash' | 'obligation' | 'reserve' | 'result';
+}
+
+/** Progress toward the emergency-reserve target. `gap` is null when an input is unknown. */
+export interface ReserveGap {
+  target: Cents | null;
+  held: Cents | null;
+  gap: Cents | null;
 }
 
 export interface SafeToSpendResult {
@@ -35,88 +51,53 @@ export interface SafeToSpendResult {
   lines: SafeToSpendLine[];
   nextPayday: CalendarDate | null;
   daysUntilPayday: number | null;
+  /** Oldest cash balance used. */
+  cashAsOf: CalendarDate | null;
+  /** What the figure can't account for because the data is old. Null when it is current. */
+  caveat: string | null;
+  reserve: ReserveGap | null;
+}
+
+function reserveGap(emergency: SafeToSpendInput['emergency']): ReserveGap | null {
+  if (emergency === null) return null;
+  const balances = emergency.heldElsewhere.map((h) => h.figure.cents);
+  const held = balances.some((b) => b === null) ? null : sumCents(balances.flatMap((b) => (b === null ? [] : [b])));
+  const gap = emergency.target === null || held === null ? null : maxCents(cents(0), subCents(emergency.target, held));
+  return { target: emergency.target, held, gap };
 }
 
 export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendResult {
-  const lines: SafeToSpendLine[] = [];
+  const reserve = reserveGap(input.emergency);
   if (input.nextPayday === null) {
-    return {
-      figure: unknownFigure('Next payday is unknown: no recognised paycheck deposits yet.'),
-      lines,
-      nextPayday: null,
-      daysUntilPayday: null,
-    };
+    return { figure: unknownFigure('Next payday is unknown: no recognised paycheck deposits yet.'), lines: [], nextPayday: null, daysUntilPayday: null, cashAsOf: null, caveat: null, reserve };
   }
-  const unknownPool = input.pool.filter((p) => p.figure.cents === null);
+  const lines: SafeToSpendLine[] = [];
   for (const p of input.pool) {
-    if (p.figure.cents !== null) lines.push({ label: p.label, detail: null, amount: p.figure.cents, kind: 'cash' });
+    if (p.figure.cents !== null) lines.push({ label: p.label, detail: p.figure.provenance ? `As of ${formatShortDate(p.figure.provenance.asOf)}` : null, amount: p.figure.cents, kind: 'cash' });
   }
-  const cash = sumCents(input.pool.flatMap((p) => (p.figure.cents === null ? [] : [p.figure.cents])));
-
   for (const o of input.obligations) {
-    lines.push({
-      label: o.label,
-      detail: `${o.approximate ? 'About, due ' : 'Due '}${formatShortDate(o.date)}`,
-      amount: negCents(o.amount),
-      kind: 'obligation',
-    });
+    const due = `${o.approximate ? 'About, due ' : 'Due '}${formatShortDate(o.date)}`;
+    lines.push({ label: o.label, detail: o.paid === null ? `${due}. Can’t tell if it’s paid` : due, amount: negCents(o.amount), kind: 'obligation' });
   }
-  const obligations = sumCents(input.obligations.map((o) => o.amount));
-
   for (const r of input.sinkingReserves) {
-    if (r.accrued > 0) lines.push({ label: `${r.label} reserve`, detail: 'Accrued to date', amount: negCents(r.accrued), kind: 'reserve' });
+    if (r.accrued > 0) lines.push({ label: `${r.label} set-aside`, detail: 'Planned amount to date', amount: negCents(r.accrued), kind: 'reserve' });
   }
-  const reserves = sumCents(input.sinkingReserves.map((r) => r.accrued));
+  const dates = input.pool.flatMap((p) => (p.figure.provenance && p.figure.cents !== null ? [p.figure.provenance.asOf] : []));
+  const cashAsOf = dates.length > 0 ? dates.reduce(minDate) : null;
+  // Each balance is judged by its own staleness setting (linked or manual), already applied to its figure.
+  const pastSetting = input.pool.some((p) => p.figure.status === 'stale');
+  const cashNote =
+    cashAsOf === null || cashAsOf >= input.today
+      ? null
+      : `Cash as of ${formatShortDate(cashAsOf)}${pastSetting ? ', older than the staleness setting' : ''}. Spending since then isn’t included.`;
+  const caveats = [cashNote, input.transactionsGap === null ? null : `Can’t tell which bills are already paid, so they are subtracted. ${input.transactionsGap}`].filter((c) => c !== null);
+  const base = { lines, nextPayday: input.nextPayday, daysUntilPayday: daysBetween(input.today, input.nextPayday), cashAsOf, caveat: caveats.length > 0 ? caveats.join(' ') : null, reserve };
 
-  let emergencyWithheld = cents(0);
-  const heldUnknown = input.emergencyHeldElsewhere.some((h) => h.figure.cents === null);
-  if (input.emergencyTarget !== null) {
-    const held = sumCents(input.emergencyHeldElsewhere.flatMap((h) => (h.figure.cents === null ? [] : [h.figure.cents])));
-    emergencyWithheld = maxCents(cents(0), subCents(input.emergencyTarget, held));
-    lines.push({
-      label: 'Emergency reserve',
-      detail:
-        held > 0
-          ? `Target minus ${input.emergencyHeldElsewhere.map((h) => h.label).join(' + ')}`
-          : 'Target not held in a separate reserve account',
-      amount: negCents(emergencyWithheld),
-      kind: 'emergency',
-    });
-  }
+  if (input.pool.length === 0) return { ...base, figure: unknownFigure('No account is marked as Safe to spend.') };
+  const unknownPool = input.pool.filter((p) => p.figure.cents === null);
+  if (unknownPool.length > 0) return { ...base, figure: unknownFigure(`Balance unknown for ${unknownPool.map((p) => p.label).join(', ')}.`) };
 
-  const result = subCents(subCents(subCents(cash, obligations), reserves), emergencyWithheld);
-  lines.push({ label: 'Safe to spend', detail: null, amount: result, kind: 'result' });
-  const daysUntilPayday = daysBetween(input.today, input.nextPayday);
-
-  const components = [...input.pool.map((p) => p.figure), ...input.emergencyHeldElsewhere.map((h) => h.figure)];
-  if (unknownPool.length > 0) {
-    return {
-      figure: unknownFigure(`Balance unknown for ${unknownPool.map((p) => p.label).join(', ')}.`),
-      lines,
-      nextPayday: input.nextPayday,
-      daysUntilPayday,
-    };
-  }
-  if (input.emergencyTarget === null) {
-    return {
-      figure: unknownFigure('Emergency reserve target is unknown (needs essential-expense history).'),
-      lines,
-      nextPayday: input.nextPayday,
-      daysUntilPayday,
-    };
-  }
-  if (heldUnknown) {
-    return {
-      figure: unknownFigure('A reserve account balance is unknown, so the amount to hold back is unknown.'),
-      lines,
-      nextPayday: input.nextPayday,
-      daysUntilPayday,
-    };
-  }
-  return {
-    figure: derivedFigure(result, components, input.today, 'Cash minus bills due before payday, sinking-fund reserves and the unfunded emergency reserve.'),
-    lines,
-    nextPayday: input.nextPayday,
-    daysUntilPayday,
-  };
+  const result = sumCents(lines.map((line) => line.amount));
+  const figure = derivedFigure(result, input.pool.map((p) => p.figure), input.today, 'Cash minus bills due before payday and planned sinking-fund set-asides.');
+  return { ...base, figure, lines: [...lines, { label: 'Safe to spend', detail: null, amount: result, kind: 'result' }] };
 }

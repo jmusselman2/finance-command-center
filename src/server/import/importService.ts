@@ -5,10 +5,11 @@
  */
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { formatLongDate, type CalendarDate } from '@shared/dates/calendar';
+import { formatLongDate, maxDate, minDate, type CalendarDate } from '@shared/dates/calendar';
 import type { CsvMapping, ImportBatch, ImportMapping, ImportPreview, ImportPreviewRequest } from '@shared/schemas/api';
 import { zCsvMapping } from '@shared/schemas/api';
 import type { Db } from '../db/client';
+import { forgetRowRejections } from '../db/repo';
 import * as t from '../db/schema';
 import { newId } from '../lib/ids';
 import { accountLabel, reclassify, ruleMatches } from '../services/ledger';
@@ -34,7 +35,7 @@ function parse(request: ImportPreviewRequest) {
   return { format: 'csv' as const, ...parseCsv(request.content, request.mapping) };
 }
 
-export function previewImport(db: Db, request: ImportPreviewRequest): ImportPreview & { parsed: ParsedRow[]; hashes: string[] } {
+export function previewImport(db: Db, request: ImportPreviewRequest, today: CalendarDate): ImportPreview & { parsed: ParsedRow[]; hashes: string[] } {
   const result = parse(request);
   const hashes = dedupeHashes(request.accountId, result.rows);
   const existing = new Set(
@@ -52,6 +53,7 @@ export function previewImport(db: Db, request: ImportPreviewRequest): ImportPrev
     .where(eq(t.transactions.accountId, request.accountId))
     .all()
     .filter((r) => r.importBatchId === null && r.providerTransactionId !== null && !r.pending);
+  const dates = result.rows.map((r) => r.date).sort();
   const providerKeys = new Map<string, number>();
   for (const r of providerRows) providerKeys.set(`${r.date}|${r.amountCents}`, (providerKeys.get(`${r.date}|${r.amountCents}`) ?? 0) + 1);
   const rules = db.select().from(t.merchantRules).all();
@@ -80,6 +82,10 @@ export function previewImport(db: Db, request: ImportPreviewRequest): ImportPrev
     headers: result.headers,
     rows,
     errors: result.errors,
+    // The user can say a file reaches further than its rows, never less far: its rows are data either way.
+    coversFrom: widen(request.coversFrom, dates[0], minDate),
+    // Never past today, even when the bank lists a scheduled payment: nothing after today can be covered yet.
+    coversThrough: capAt(widen(request.coversThrough, dates[dates.length - 1], maxDate), today),
     newCount: rows.filter((r) => !r.duplicate).length,
     duplicateCount: rows.filter((r) => r.duplicate).length,
     parsed: result.rows,
@@ -87,11 +93,35 @@ export function previewImport(db: Db, request: ImportPreviewRequest): ImportPrev
   };
 }
 
+function capAt(date: CalendarDate | null, today: CalendarDate): CalendarDate | null {
+  return date === null ? null : minDate(date, today);
+}
+
+function widen(stated: CalendarDate | null | undefined, fromRows: CalendarDate | undefined, pick: (a: CalendarDate, b: CalendarDate) => CalendarDate): CalendarDate | null {
+  if (stated && fromRows) return pick(stated, fromRows);
+  return stated ?? fromRows ?? null;
+}
+
 export function commitImport(db: Db, request: ImportPreviewRequest, today: CalendarDate, nowIso: string): { batchId: string | null; added: number; duplicates: number } {
-  const preview = previewImport(db, request);
+  const preview = previewImport(db, request, today);
   if (preview.errors.length > 0 && preview.rows.length === 0) throw new Error(preview.errors[0]?.message ?? 'Nothing to import.');
   const fresh = preview.rows.filter((r) => !r.duplicate);
-  if (fresh.length === 0) return { batchId: null, added: 0, duplicates: preview.duplicateCount };
+  if (request.coversThrough && request.coversThrough > today) throw new Error('A file can’t cover dates after today.');
+  const coversFrom = preview.coversFrom;
+  const coversThrough = preview.coversThrough === null ? null : minDate(preview.coversThrough, today);
+  if (coversFrom && coversThrough && coversFrom > coversThrough) throw new Error('“Covers from” must be on or before “Covers through”.');
+  // A file of duplicates can still prove that later days had no activity, so it is worth recording.
+  if (fresh.length === 0 && !(request.coversThrough && coversFrom)) return { batchId: null, added: 0, duplicates: preview.duplicateCount };
+  // Dates an earlier import of this account already covers add nothing, so nothing is recorded.
+  if (fresh.length === 0 && coversFrom && coversThrough) {
+    const alreadyCovered = db
+      .select()
+      .from(t.importBatches)
+      .where(eq(t.importBatches.accountId, request.accountId))
+      .all()
+      .some((b) => b.status === 'committed' && b.coversFrom !== null && b.coversThrough !== null && b.coversFrom <= coversFrom && b.coversThrough >= coversThrough);
+    if (alreadyCovered) return { batchId: null, added: 0, duplicates: preview.duplicateCount };
+  }
   const batchId = newId();
   db.transaction((tx) => {
     tx.insert(t.importBatches)
@@ -104,6 +134,8 @@ export function commitImport(db: Db, request: ImportPreviewRequest, today: Calen
         rowCount: fresh.length,
         duplicateCount: preview.duplicateCount,
         status: 'committed',
+        coversFrom,
+        coversThrough,
       })
       .run();
     for (const row of fresh) {
@@ -134,6 +166,7 @@ export function commitImport(db: Db, request: ImportPreviewRequest, today: Calen
 export function removeBatch(tx: Db, batchId: string, nowIso: string): number {
   const rows = tx.select().from(t.transactions).where(eq(t.transactions.importBatchId, batchId)).all();
   for (const row of rows) {
+    forgetRowRejections(tx, tx.select({ id: t.transactions.id }).from(t.transactions).where(eq(t.transactions.parentId, row.id)).all().map((r) => r.id));
     tx.delete(t.transactions).where(eq(t.transactions.parentId, row.id)).run();
     if (row.transferMatchId) removeTransferMatch(tx, row.transferMatchId);
     tx.delete(t.transactions).where(eq(t.transactions.id, row.id)).run();

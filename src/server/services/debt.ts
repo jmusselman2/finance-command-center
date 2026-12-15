@@ -2,6 +2,8 @@ import {
   addDays,
   addMonths,
   addMonthsToKey,
+  endOfMonth,
+  monthStart,
   dateInMonth,
   daysBetween,
   formatMonthKey,
@@ -17,7 +19,7 @@ import { derivedFigure, rateFigureFrom, sumFigures, unknownFigure } from '@share
 import type { DomainAccount, DomainPromo } from '@shared/domain/types';
 import { addCents, cents, compareCents, maxCents, negCents, parseMoney, subCents, sumCents, type Cents } from '@shared/money/cents';
 import { basisPoints, formatRate, type BasisPoints } from '@shared/money/rates';
-import type { AmortizationDto, DebtCard, DebtResponse, PayoffRequest, PayoffResponse, PlannerDebt, PromoTrackerDto } from '@shared/schemas/api';
+import type { AmortizationDto, DebtCard, DebtResponse, PayoffRequest, PayoffResponse, PlannerDebt, PlannerExclusion, PromoTrackerDto } from '@shared/schemas/api';
 import { zPayoffRequest } from '@shared/schemas/api';
 import type { Figure, RateFigure } from '@shared/schemas/primitives';
 import { isCounted } from '@shared/domain/networth';
@@ -71,7 +73,8 @@ export function promoRemainingFigure(ledger: Ledger, promo: DomainPromo): Figure
     };
   }
   if (!total || total.cents === null) return unknownFigure('The card balance is unknown, so the promo balance cannot be estimated.');
-  const lastStatement = firstTerm(ledger, promo.accountId, 'last_statement_date')?.dateValue ?? addDays(ledger.today, -30);
+  // Without a statement date, look back from when the balance was recorded, not from today.
+  const lastStatement = firstTerm(ledger, promo.accountId, 'last_statement_date')?.dateValue ?? addDays(total.provenance?.asOf ?? ledger.today, -30);
   const estimate = estimatePromoPortion({
     totalBalance: total.cents,
     purchasesSinceLastStatement: purchasesSince(ledger, promo.accountId, lastStatement),
@@ -81,10 +84,13 @@ export function promoRemainingFigure(ledger: Ledger, promo: DomainPromo): Figure
     status: total.status === 'stale' ? 'stale' : 'known',
     cents: estimate.estimate,
     explanation: estimate.explanation,
-    provenance: { source: 'derived', asOf: ledger.today, retrievedAt: ledger.today, confidence: 'inferred', evidenceNote: null },
+    provenance: { source: 'derived', asOf: total.provenance?.asOf ?? ledger.today, retrievedAt: ledger.today, confidence: 'inferred', evidenceNote: null },
     staleDays: total.staleDays,
   };
 }
+
+/** Fewer fully covered months than this can't show a paydown pace. */
+const MIN_PROMO_MONTHS = 2;
 
 export function promoTrackers(ledger: Ledger): PromoTrackerDto[] {
   return ledger.promos
@@ -98,11 +104,13 @@ export function promoTrackers(ledger: Ledger): PromoTrackerDto[] {
       const due = dueDayFor(ledger, promo.accountId);
       const startMonth = promo.startedOn ? monthKey(promo.startedOn) : monthKey(addMonths(ledger.today, -4));
       const current = monthKey(ledger.today);
-      const months: MonthKey[] = [];
+      // Only months this card's transactions fully cover: a month without data isn't a month without payments.
+      const covered: MonthKey[] = [];
       for (let i = 3; i >= 1; i -= 1) {
         const m = addMonthsToKey(current, -i);
-        if (m > startMonth) months.push(m);
+        if (m > startMonth && ledger.coverage.accounts([promo.accountId], monthStart(m), endOfMonth(monthStart(m))).status === 'complete') covered.push(m);
       }
+      const months = covered.length >= MIN_PROMO_MONTHS ? covered : [];
       const flows = monthlyFlows(ledger, promo.accountId, months);
       const hasNewPurchases = purchasesSince(ledger, promo.accountId, promo.startedOn ?? addDays(ledger.today, -120)) > 0;
       const postPromoApr: RateFigure =
@@ -124,6 +132,7 @@ export function promoTrackers(ledger: Ledger): PromoTrackerDto[] {
         dueDayInferred: due.inferred,
         hasNewPurchases,
         postPromoApr,
+        historyMonths: covered.length,
       };
       if (remaining.cents === null || due.day === null) {
         return {
@@ -222,7 +231,7 @@ export function debtCards(ledger: Ledger): DebtCard[] {
     let payoffNote: string | null = null;
     if (balance.cents !== null && balance.cents <= 0) payoffNote = 'No balance';
     else if (paidInFull) payoffNote = 'Paid in full monthly';
-    else if (hasPromo) payoffNote = 'See the promo tracker below';
+    else if (hasPromo) payoffNote = 'See the promo tracker above';
     else if (balance.cents !== null && payment.amount !== null) {
       const rate = modelingRate(apr);
       if (rate.bps === null) payoffNote = 'Needs a rate';
@@ -313,29 +322,33 @@ export function amortizations(ledger: Ledger): AmortizationDto[] {
     });
 }
 
-export function plannerDebts(ledger: Ledger, assumedPostPromoApr: BasisPoints): { debts: PlannerDebt[]; excluded: Array<{ label: string; reason: string }> } {
+/**
+ * Debts the planner can model, and the ones it leaves out. `intentional` ones don't belong in a
+ * payoff plan; the rest are missing information, so no result may be called "debt-free".
+ */
+export function plannerDebts(ledger: Ledger, assumedPostPromoApr: BasisPoints): { debts: PlannerDebt[]; excluded: PlannerExclusion[] } {
   const debts: PlannerDebt[] = [];
-  const excluded: Array<{ label: string; reason: string }> = [];
+  const excluded: PlannerExclusion[] = [];
   const promos = promoTrackers(ledger);
   for (const card of debtCards(ledger)) {
     if (card.kind === 'margin') {
-      excluded.push({ label: card.label, reason: 'Margin has no fixed payment and is netted inside brokerage equity.' });
+      excluded.push({ accountId: card.accountId, label: card.label, balance: card.balance.cents, reason: 'Margin has no fixed payment and is netted inside brokerage equity.', intentional: true });
       continue;
     }
     if (card.balance.cents === null) {
-      excluded.push({ label: card.label, reason: 'Balance unknown.' });
+      excluded.push({ accountId: card.accountId, label: card.label, balance: null, reason: 'Balance unknown.', intentional: false });
       continue;
     }
     if (card.balance.cents <= 0) continue;
     if (card.isPaidInFull) {
-      excluded.push({ label: card.label, reason: 'Paid in full monthly; no balance is carried.' });
+      excluded.push({ accountId: card.accountId, label: card.label, balance: card.balance.cents, reason: 'Paid in full monthly; no balance is carried.', intentional: true });
       continue;
     }
     const rate = modelingRate(card.apr);
     const promo = promos.find((p) => p.accountId === card.accountId);
     const minimum = card.minimumPayment ?? card.payment.amount;
     if (minimum === null) {
-      excluded.push({ label: card.label, reason: 'No minimum or scheduled payment recorded.' });
+      excluded.push({ accountId: card.accountId, label: card.label, balance: card.balance.cents, reason: 'No minimum or scheduled payment recorded.', intentional: false });
       continue;
     }
     if (promo && promo.remaining.cents !== null) {
@@ -370,7 +383,7 @@ export function plannerDebts(ledger: Ledger, assumedPostPromoApr: BasisPoints): 
       continue;
     }
     if (rate.bps === null) {
-      excluded.push({ label: card.label, reason: 'Rate unknown.' });
+      excluded.push({ accountId: card.accountId, label: card.label, balance: card.balance.cents, reason: 'Rate unknown.', intentional: false });
       continue;
     }
     debts.push({

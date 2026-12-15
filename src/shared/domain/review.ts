@@ -65,6 +65,11 @@ function signed(amount: Cents | null): string {
   return amount === null ? 'n/a' : formatMoney(amount, { signed: true });
 }
 
+/** Both balances are known, but nothing was recorded after the baseline, so the change is unknown. */
+export function isNotUpdated(row: WeeklyReview['balanceChanges'][number]): boolean {
+  return row.change === null && row.before.cents !== null && row.after.cents !== null;
+}
+
 export interface ReviewNames {
   categories: Record<string, string>;
   accounts: Record<string, string>;
@@ -73,6 +78,11 @@ export interface ReviewNames {
 export function buildReviewMarkdown(review: WeeklyReview, names: ReviewNames, variant: 'standard' | 'detailed'): string {
   const lines: string[] = [];
   const typical = (amount: Cents | null) => (amount === null ? 'no typical week yet' : `typical week ${formatMoney(amount)} [derived]`);
+  const limited = review.coverage.status === 'partial' ? `; ${review.coverage.note ?? 'incomplete'}` : '';
+  /** A total from transactions: unknown when no data covers the week, and labelled with its source. */
+  const flow = (amount: Cents | null, suffix = '') => (amount === null ? `Unknown [unknown: ${review.coverage.note ?? 'no data'}]` : `${formatMoney(amount)}${suffix}`);
+  const tag = review.moneySource ? ` [${review.moneySource}${limited}]` : '';
+
   lines.push(`# Weekly review — ${formatWeekRange(review.weekStart, review.weekEnd)}`);
   lines.push('');
   lines.push(`_Generated ${formatLongDate(review.generatedOn)}${variant === 'detailed' ? ' · Detailed' : ''}. Labels: [linked] [manual] [stale] [derived] [inferred] [unknown]._`);
@@ -82,15 +92,16 @@ export function buildReviewMarkdown(review: WeeklyReview, names: ReviewNames, va
   }
   lines.push('');
   lines.push('## Summary');
-  lines.push(`- Money in: ${formatMoney(review.moneyIn)} [linked] (${typical(review.typicalIn)})`);
+  lines.push(`- Money in: ${flow(review.moneyIn, tag)} (${typical(review.typicalIn)})`);
   if (review.irregularIn > 0) lines.push(`  - Includes irregular income of ${formatMoney(review.irregularIn)}; not extrapolated.`);
-  lines.push(`- Spending: ${formatMoney(review.moneyOut)} [linked] (${typical(review.typicalOut)})`);
-  lines.push(`- Transfers between own accounts: ${formatMoney(review.transfersOut)} (not spending)`);
-  lines.push(`- Loan payments: ${formatMoney(review.loanPayments)} (transfers to loan accounts; not spending)`);
+  lines.push(`- Spending: ${flow(review.moneyOut, tag)} (${typical(review.typicalOut)})`);
+  lines.push(`- Transfers between own accounts: ${flow(review.transfersOut)} (not spending)`);
+  lines.push(`- Loan payments: ${flow(review.loanPayments)} (transfers to loan accounts; not spending)`);
   lines.push(`- Tracked net worth: ${totalText(review.netWorth)}`);
   lines.push('');
   lines.push('## Top spends');
-  if (review.topSpends.length === 0) lines.push('- None this week.');
+  if (review.coverage.status === 'none') lines.push(`- Unknown. ${review.coverage.note ?? ''}`.trimEnd());
+  else if (review.topSpends.length === 0) lines.push('- None this week.');
   else {
     lines.push('| Date | Merchant | Category | Amount |');
     lines.push('| --- | --- | --- | ---: |');
@@ -100,26 +111,45 @@ export function buildReviewMarkdown(review: WeeklyReview, names: ReviewNames, va
   }
   lines.push('');
   lines.push(`## Budget — ${formatMonthKeyLong(review.budget.month)}`);
-  lines.push(review.budget.budget === null ? `- Spent ${formatMoney(review.budget.spent)} [linked]; no budget set.` : `- Spent ${formatMoney(review.budget.spent)} of ${formatMoney(review.budget.budget)} [derived].`);
+  const budgetLimit = review.budget.coverage.status === 'partial' ? ` (${review.budget.coverage.note ?? 'incomplete'})` : '';
+  if (review.budget.spent === null) {
+    lines.push(`- Spent: Unknown [unknown: ${review.budget.coverage.note ?? 'no data'}]; ${review.budget.budget === null ? 'no budget set' : `budget ${formatMoney(review.budget.budget)}`}.`);
+  } else if (review.budget.budget === null) {
+    lines.push(`- Spent ${formatMoney(review.budget.spent)} [${review.moneySource ?? 'imported'}]${budgetLimit}; no budget set.`);
+  } else {
+    // Only spending in budgeted categories is measured against the budget; the rest is said separately.
+    const measured = review.budget.budgetedSpent ?? review.budget.spent;
+    const rest = measured === review.budget.spent ? '' : ` (${formatMoney(review.budget.spent)} in all categories)`;
+    lines.push(`- Spent ${formatMoney(measured)} of ${formatMoney(review.budget.budget)} in budgeted categories [derived]${rest}${budgetLimit}.`);
+  }
+  // In a partly covered month the spending seen already proves the overage, but it isn't the month's total.
+  const overLabel = review.budget.coverage.status === 'complete' ? 'Over' : 'Over in the dates covered';
   for (const over of review.budget.overCategories) {
-    lines.push(`- Over: ${names.categories[over.categoryId] ?? over.categoryId} ${formatMoney(over.spent)} of ${formatMoney(over.available)}.`);
+    lines.push(`- ${overLabel}: ${names.categories[over.categoryId] ?? over.categoryId} ${formatMoney(over.spent)} of ${formatMoney(over.available)}.`);
   }
   lines.push('');
   lines.push('## Debt');
-  lines.push(`- Non-mortgage debt: ${totalText(review.debt.total)}; change since last review ${signed(review.debt.change)}.`);
+  const carried = review.debt.carriedForward.length > 0 ? ` (carried forward: ${review.debt.carriedForward.join(', ')})` : '';
+  const debtChange = review.debt.tooOld.length > 0 ? `unknown: too old to carry forward: ${review.debt.tooOld.join(', ')}` : `${signed(review.debt.change)}${review.debt.change === null ? '' : carried}`;
+  lines.push(`- Non-mortgage debt: ${totalText(review.debt.total)}; change since last review ${debtChange}.`);
   if (review.debt.promo) {
     lines.push(`- Promo (${review.debt.promo.label}): ${review.debt.promo.status}${review.debt.promo.requiredPayment === null ? '' : `; requires ${formatMoney(review.debt.promo.requiredPayment)}/month`}.`);
   }
   lines.push('');
   lines.push('## Balance changes since last review');
-  const balanceRows = variant === 'detailed' ? review.balanceChanges : review.balanceChanges.filter((b) => b.change === null || b.change !== 0);
-  if (balanceRows.length === 0) lines.push('- No changes.');
+  const notUpdated = review.balanceChanges.filter(isNotUpdated);
+  const balanceRows = variant === 'detailed' ? review.balanceChanges : review.balanceChanges.filter((b) => !isNotUpdated(b) && b.change !== 0);
+  if (balanceRows.length === 0) lines.push(notUpdated.length > 0 ? '- No recorded changes.' : '- No changes.');
   else {
     lines.push('| Account | Before | After | Change |');
     lines.push('| --- | ---: | ---: | ---: |');
     for (const b of balanceRows) {
       lines.push(`| ${b.label}${b.side === 'liability' ? ' (owed)' : ''} | ${figureText(b.before)} | ${figureText(b.after)} | ${signed(b.change)} |`);
     }
+  }
+  if (notUpdated.length > 0) {
+    lines.push('');
+    lines.push(`Not updated since then: ${notUpdated.map((b) => b.label).join(', ')}.`);
   }
   lines.push('');
   lines.push('## Data quality');

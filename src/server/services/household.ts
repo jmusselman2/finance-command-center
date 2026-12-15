@@ -302,7 +302,8 @@ export function commitmentsFromConfig(db: Db, config: HouseholdConfig): Commitme
       .select()
       .from(t.accounts)
       .all()
-      .filter((a) => a.configKey !== null)
+      // After a merge, the linked account carries the key; its manual copy no longer counts.
+      .filter((a) => a.configKey !== null && a.supersededByAccountId === null)
       .map((a) => [a.configKey ?? '', a.id]),
   );
   const result: Commitment[] = config.commitments.map((c) => ({

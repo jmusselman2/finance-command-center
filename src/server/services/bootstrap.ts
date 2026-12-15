@@ -1,7 +1,7 @@
 import { eq, inArray, like } from 'drizzle-orm';
 import type { CalendarDate } from '@shared/dates/calendar';
 import type { Db } from '../db/client';
-import { getSetting, setSetting } from '../db/repo';
+import { forgetRejections, getSetting, setSetting, transactionIdentity } from '../db/repo';
 import * as t from '../db/schema';
 import { DEFAULT_CATEGORIES } from '../seed/categories';
 import { seedDemo } from '../seed/demo';
@@ -47,7 +47,9 @@ export function hasRealData(db: Db): boolean {
 export function clearDemoData(db: Db, options: { today: CalendarDate; nowIso: string; rootDir: string }): void {
   db.transaction((tx) => {
     const demoAccountIds = tx.select({ id: t.accounts.id }).from(t.accounts).where(eq(t.accounts.isDemo, true)).all().map((a) => a.id);
-    const demoTxnIds = tx.select({ id: t.transactions.id, matchId: t.transactions.transferMatchId }).from(t.transactions).where(eq(t.transactions.isDemo, true)).all();
+    const demoTxnIds = tx.select({ id: t.transactions.id, matchId: t.transactions.transferMatchId, accountId: t.transactions.accountId, providerTransactionId: t.transactions.providerTransactionId, dedupeHash: t.transactions.dedupeHash }).from(t.transactions).where(eq(t.transactions.isDemo, true)).all();
+    // What was said about demo transactions goes with them.
+    forgetRejections(tx, demoTxnIds.map(transactionIdentity));
     const matchIds = [...new Set(demoTxnIds.flatMap((r) => (r.matchId ? [r.matchId] : [])))];
     tx.delete(t.transactions).where(eq(t.transactions.isDemo, true)).run();
     if (matchIds.length > 0) tx.delete(t.transferMatches).where(inArray(t.transferMatches.id, matchIds)).run();
@@ -83,6 +85,7 @@ export function loadDemoData(db: Db, options: { today: CalendarDate; nowIso: str
     const manualIds = tx.select({ id: t.accounts.id }).from(t.accounts).all().map((a) => a.id);
     tx.delete(t.transactions).run();
     tx.delete(t.transferMatches).run();
+    tx.delete(t.rejectedTransferPairs).run();
     tx.delete(t.goalContributions).run();
     tx.delete(t.goals).run();
     tx.delete(t.sinkingFunds).run();

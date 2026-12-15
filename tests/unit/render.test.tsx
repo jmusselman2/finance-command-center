@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { knownFigure, unknownFigure } from '@shared/domain/provenance';
 import { cents, formatMoney } from '@shared/money/cents';
 import { calendarDate } from '@shared/dates/calendar';
-import { FigureValue, Money, TotalNote } from '@web/components/money';
+import { FigureValue, Money, TodayContext, TotalNote } from '@web/components/money';
 import { TooltipProvider } from '@web/components/ui/tooltip';
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<TooltipProvider>{node}</TooltipProvider>);
@@ -21,6 +21,12 @@ describe('provenance rendering rules', () => {
     expect(html).toContain('$1,234.56');
     expect(html).not.toContain('Manual');
     expect(html).not.toContain('Stale');
+  });
+  it('linked and imported values older than today show their date', () => {
+    const at = (today: string, node: React.ReactNode) => render(<TodayContext.Provider value={calendarDate(today)}>{node}</TodayContext.Provider>);
+    expect(at('2026-12-13', <FigureValue figure={knownFigure(cents(500), prov('plaid', '2026-11-20'))} />)).toContain('Linked · as of Nov 20');
+    expect(at('2026-12-13', <FigureValue figure={knownFigure(cents(500), { ...prov('plaid', '2026-11-20'), source: 'import' })} />)).toContain('Imported · as of Nov 20');
+    expect(at('2026-12-13', <FigureValue figure={knownFigure(cents(500), prov('plaid', '2026-12-13'))} />)).not.toContain('as of');
   });
   it('manual values show "Manual · as of <date>"', () => {
     const html = render(<FigureValue figure={knownFigure(cents(500), prov('manual', '2026-11-19'))} />);

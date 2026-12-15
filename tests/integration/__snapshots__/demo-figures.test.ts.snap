@@ -1,0 +1,351 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`demo figures with complete data > budgets 1`] = `
+[
+  [
+    "housing",
+    165000,
+    165000,
+    "on_pace",
+    165000,
+    165000,
+  ],
+  [
+    "utilities",
+    5500,
+    15000,
+    "on_pace",
+    13793,
+    12467,
+  ],
+  [
+    "groceries",
+    26141,
+    50000,
+    "over_pace",
+    89567,
+    83895,
+  ],
+  [
+    "dining",
+    17201,
+    32000,
+    "over_pace",
+    32134,
+    50347,
+  ],
+  [
+    "transportation",
+    13253,
+    22000,
+    "over_pace",
+    19446,
+    15679,
+  ],
+  [
+    "insurance",
+    0,
+    8300,
+    "on_pace",
+    8300,
+    0,
+  ],
+  [
+    "subscriptions",
+    5599,
+    9000,
+    "over_pace",
+    7432,
+    5597,
+  ],
+  [
+    "shopping",
+    129963,
+    15000,
+    "over",
+    10336,
+    47139,
+  ],
+  [
+    "health",
+    0,
+    29388,
+    "on_pace",
+    935,
+    0,
+  ],
+  [
+    "giving",
+    40000,
+    42500,
+    "on_pace",
+    40417,
+    40000,
+  ],
+  [
+    "interest-fees",
+    5653,
+    8000,
+    "on_pace",
+    9200,
+    5914,
+  ],
+  [
+    "uncategorized",
+    5149,
+    null,
+    "no_budget",
+    0,
+    0,
+  ],
+]
+`;
+
+exports[`demo figures with complete data > cash flow by month 1`] = `
+[
+  [
+    "2026-01",
+    745972,
+    389220,
+    356752,
+  ],
+  [
+    "2026-02",
+    496098,
+    304494,
+    191604,
+  ],
+  [
+    "2026-03",
+    496005,
+    448695,
+    47310,
+  ],
+  [
+    "2026-04",
+    498776,
+    374747,
+    124029,
+  ],
+  [
+    "2026-05",
+    495717,
+    368785,
+    126932,
+  ],
+  [
+    "2026-06",
+    495971,
+    390173,
+    105798,
+  ],
+  [
+    "2026-07",
+    745911,
+    345406,
+    400505,
+  ],
+  [
+    "2026-08",
+    495585,
+    434121,
+    61464,
+  ],
+  [
+    "2026-09",
+    495674,
+    440277,
+    55397,
+  ],
+  [
+    "2026-10",
+    498250,
+    343336,
+    154914,
+  ],
+  [
+    "2026-11",
+    495691,
+    426038,
+    69653,
+  ],
+  [
+    "2026-12",
+    608952,
+    413459,
+    195493,
+  ],
+]
+`;
+
+exports[`demo figures with complete data > giving 1`] = `
+{
+  "committed": 480000,
+  "percentOfNet": 738,
+  "status": "complete",
+  "ytd": 485000,
+}
+`;
+
+exports[`demo figures with complete data > overview 1`] = `
+{
+  "budget": 371800,
+  "categories": [
+    {
+      "categoryId": "housing",
+      "cents": 165000,
+    },
+    {
+      "categoryId": "shopping",
+      "cents": 129963,
+    },
+    {
+      "categoryId": "giving",
+      "cents": 40000,
+    },
+    {
+      "categoryId": "groceries",
+      "cents": 26141,
+    },
+    {
+      "categoryId": "dining",
+      "cents": 17201,
+    },
+    {
+      "categoryId": "transportation",
+      "cents": 13253,
+    },
+    {
+      "categoryId": "interest-fees",
+      "cents": 5653,
+    },
+    {
+      "categoryId": "subscriptions",
+      "cents": 5599,
+    },
+    {
+      "categoryId": "utilities",
+      "cents": 5500,
+    },
+    {
+      "categoryId": "uncategorized",
+      "cents": 5149,
+    },
+  ],
+  "debt": 2811296,
+  "net": 6335470,
+  "pace": 285632,
+  "spent": 413459,
+  "status": "over",
+}
+`;
+
+exports[`demo figures with complete data > promo tracker 1`] = `
+[
+  [
+    61153,
+    75000,
+    25714,
+    118661,
+    "will_miss",
+  ],
+]
+`;
+
+exports[`demo figures with complete data > recurring 1`] = `
+[
+  [
+    "Oakridge Residential",
+    "monthly",
+    1980000,
+    false,
+    false,
+  ],
+  [
+    "Steadfast Insurance",
+    "semiannual",
+    99600,
+    false,
+    false,
+  ],
+  [
+    "Prairie Power",
+    "usage",
+    97607,
+    false,
+    false,
+  ],
+  [
+    "Beam Fiber",
+    "monthly",
+    66000,
+    false,
+    false,
+  ],
+  [
+    "ChatAssist",
+    "monthly",
+    24000,
+    false,
+    false,
+  ],
+  [
+    "MeetCloud",
+    "monthly",
+    19188,
+    false,
+    true,
+  ],
+  [
+    "ModelWorks",
+    "on_off",
+    16000,
+    false,
+    false,
+  ],
+  [
+    "Tunewave",
+    "monthly",
+    14388,
+    false,
+    false,
+  ],
+  [
+    "Daily Brief",
+    "annual",
+    9900,
+    false,
+    false,
+  ],
+  [
+    "Quill Gold",
+    "annual",
+    5000,
+    false,
+    false,
+  ],
+  [
+    "AnimeStream",
+    "on_off",
+    4794,
+    false,
+    false,
+  ],
+]
+`;
+
+exports[`demo figures with complete data > weekly review 1`] = `
+[
+  361520,
+  64055,
+  123930,
+  109939,
+  53700,
+  [
+    "spending differs from a typical week by 41.7%",
+    "Lakeshore Bank Everyday Checking ••4821 changed by $3,560.20",
+    "debt changed by more than the debt threshold",
+    "a high-severity item needs attention",
+  ],
+]
+`;

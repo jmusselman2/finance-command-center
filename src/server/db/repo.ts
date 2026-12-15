@@ -1,7 +1,7 @@
 /**
  * Data access: rows → domain records with branded types. Kept boring on purpose.
  */
-import { and, asc, eq, gte, lte, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, or, type SQL } from 'drizzle-orm';
 import { type CalendarDate } from '@shared/dates/calendar';
 import type {
   DomainAccount,
@@ -12,6 +12,7 @@ import type {
   DomainTerm,
   DomainTransaction,
 } from '@shared/domain/types';
+import { transferPairKey } from '@shared/domain/transfers';
 import { cents, type Cents } from '@shared/money/cents';
 import { basisPoints } from '@shared/money/rates';
 import { DEFAULT_SETTINGS, zAppSettings, type AppSettings } from '@shared/schemas/api';
@@ -201,6 +202,49 @@ export function listSnapshots(db: Db): Array<{ accountId: string; date: Calendar
     .orderBy(asc(t.balanceSnapshots.date))
     .all()
     .map((r) => ({ accountId: r.accountId, date: r.date, amount: toCents(r.amountCents), source: r.source }));
+}
+
+/**
+ * Names a transaction so that the same one gets the same name after an undo and re-import (same
+ * file, same dedupe hash) or a re-sync (same provider id). Rows with neither fall back to their id.
+ */
+export function transactionIdentity(row: { id: string; accountId: string; providerTransactionId: string | null; dedupeHash: string | null }): string {
+  if (row.providerTransactionId) return `provider:${row.providerTransactionId}`;
+  if (row.dedupeHash) return `file:${row.accountId}:${row.dedupeHash}`;
+  return `row:${row.id}`;
+}
+
+/**
+ * Forgets "not a transfer" choices about rows being deleted for good. Only `row:` names go: a bank or
+ * file name still applies when the same transaction comes back (an undone import imported again).
+ */
+export function forgetRowRejections(db: Db, ids: readonly string[]): void {
+  forgetRejections(db, ids.map((id) => `row:${id}`));
+}
+
+/** Forgets every "not a transfer" choice that names one of these transactionIdentity keys. */
+export function forgetRejections(db: Db, keys: readonly string[]): void {
+  // In batches: SQLite caps how many values one statement can bind.
+  for (let start = 0; start < keys.length; start += 400) {
+    const batch = keys.slice(start, start + 400);
+    db.delete(t.rejectedTransferPairs)
+      .where(or(inArray(t.rejectedTransferPairs.firstKey, batch), inArray(t.rejectedTransferPairs.secondKey, batch)))
+      .run();
+  }
+}
+
+/** Pairs the user unmatched, as transferPairKey keys of the rows they name now. */
+export function listRejectedTransferPairKeys(db: Db): Set<string> {
+  const rejected = db.select().from(t.rejectedTransferPairs).all();
+  if (rejected.length === 0) return new Set();
+  const idsOf = new Map<string, string[]>();
+  for (const row of db.select({ id: t.transactions.id, accountId: t.transactions.accountId, providerTransactionId: t.transactions.providerTransactionId, dedupeHash: t.transactions.dedupeHash }).from(t.transactions).all()) {
+    const key = transactionIdentity(row);
+    idsOf.set(key, [...(idsOf.get(key) ?? []), row.id]);
+  }
+  const keys = new Set<string>();
+  for (const pair of rejected) for (const a of idsOf.get(pair.firstKey) ?? []) for (const b of idsOf.get(pair.secondKey) ?? []) keys.add(transferPairKey(a, b));
+  return keys;
 }
 
 /* ───────────── settings ───────────── */

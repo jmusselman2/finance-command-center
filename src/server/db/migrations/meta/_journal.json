@@ -15,6 +15,13 @@
       "when": 1797290450210,
       "tag": "0001_snapshot_imports",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797375520023,
+      "tag": "0002_missing_data",
+      "breakpoints": true
     }
   ]
 }

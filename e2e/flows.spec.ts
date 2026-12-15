@@ -99,6 +99,31 @@ test('import a CSV, then re-import adds nothing', async ({ page }) => {
   await choose();
   await expect(page.getByText('0 new · 2 duplicates (skipped)')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Import 0' })).toBeDisabled();
+  // Nothing new, but wider statement dates are worth saving: the button says what it does.
+  await page.getByLabel('Covers through').fill('2026-12-12');
+  await expect(page.getByRole('button', { name: 'Save covered dates' })).toBeEnabled();
+  // A blank date would save nothing, so it can't be submitted.
+  await page.getByLabel('Covers through').fill('');
+  await expect(page.getByText('Enter a date')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save covered dates' })).toBeDisabled();
+  await page.getByLabel('Covers through').fill('2026-12-12');
+  // Days after today can't be covered yet, so the page refuses them before the server would.
+  await page.getByLabel('Covers through').fill('2026-12-31');
+  await expect(page.getByText('On or before Dec 13')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save covered dates' })).toBeDisabled();
+  await page.getByLabel('Covers through').fill('2026-12-12');
+  // Dates can widen what the file covers, never narrow it: its own rows are data either way.
+  await page.getByLabel('Covers from').fill('2026-12-11');
+  await expect(page.getByText('On or before Dec 10')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save covered dates' })).toBeDisabled();
+  await page.getByLabel('Covers from').fill('2026-12-10');
+  await page.getByRole('button', { name: 'Save covered dates' }).click();
+  await expect(page.getByText('Covered dates saved.')).toBeVisible();
+  // The same dates again add nothing, and the app says so instead of recording an empty import.
+  await choose();
+  await page.getByLabel('Covers through').fill('2026-12-12');
+  await page.getByRole('button', { name: 'Save covered dates' }).click();
+  await expect(page.getByText('Those dates were already covered.')).toBeVisible();
 });
 
 test('import a dashboard JSON file, see nothing new the second time, then undo it', async ({ page }) => {
