@@ -15,7 +15,7 @@ import {
   type ManualAccountValues,
   type Term,
 } from '@shared/schemas/api';
-import { FigureValue, Money } from '../components/money';
+import { FigureValue, Money, UnknownValue } from '../components/money';
 import { PageHeader } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Badge } from '../components/ui/badge';
@@ -205,14 +205,14 @@ function AccountForm({ open, onOpenChange, account }: { open: boolean; onOpenCha
             <Checkbox checked={form.watch('includeInSafeToSpend')} onCheckedChange={(v) => form.setValue('includeInSafeToSpend', v)} ariaLabel="Count toward Safe to spend" />
             <span>
               Count toward Safe to spend
-              <span className="block text-caption text-fg-3">Cash you spend from between paydays.</span>
+              <span className="block text-caption text-fg-2">Cash you spend from between paydays.</span>
             </span>
           </label>
           <label className="flex items-start gap-3 text-body text-fg">
             <Checkbox checked={form.watch('includeInEmergencyReserve')} onCheckedChange={(v) => form.setValue('includeInEmergencyReserve', v)} ariaLabel="Holds the emergency reserve" />
             <span>
               Holds the emergency reserve
-              <span className="block text-caption text-fg-3">Crypto never counts, even if checked.</span>
+              <span className="block text-caption text-fg-2">Crypto never counts, even if checked.</span>
             </span>
           </label>
           <Field label="Notes" htmlFor="acc-notes">
@@ -305,18 +305,18 @@ function TermRow({ term, inConflict }: { term: Term; inConflict: boolean }) {
   const remove = useAction(() => send(`/api/terms/${term.id}`, 'DELETE'));
   const reactivate = useAction(() => send(`/api/terms/${term.id}/reactivate`, 'POST'));
   return (
-    <li className={cn('flex items-start justify-between gap-3 border-t border-border py-3 first:border-t-0', term.status === 'superseded' && 'opacity-60')}>
+    <li className={cn('flex items-start justify-between gap-3 py-3 ', term.status === 'superseded' && 'opacity-60')}>
       <div className="min-w-0">
         <p className="text-body text-fg">
           <span className="font-medium">{term.keyLabel}</span> <span className="tabular">{term.display}</span>
         </p>
-        <p className="text-caption text-fg-3">
+        <p className="text-caption text-fg-2">
           {term.label ? `${term.label} · ` : ''}
           {term.provenance.source === 'plaid' ? 'Linked' : 'Manual'}, {term.provenance.confidence.replace('_', ' ')}, as of {formatShortDate(term.provenance.asOf)}
           {term.provenance.evidenceNote ? ` · ${term.provenance.evidenceNote}` : ''}
           {term.status === 'superseded' ? ' · superseded' : ''}
         </p>
-        {term.stale ? <Badge tone="warning" className="mt-1">Stale · {term.staleDays} days</Badge> : null}
+        {term.stale ? <p className="text-caption text-fg-2">Stale, {term.staleDays} day{term.staleDays === 1 ? '' : 's'} old</p> : null}
       </div>
       <div className="flex shrink-0 gap-1">
         {inConflict && term.status === 'active' ? (
@@ -420,9 +420,9 @@ function AccountSheet({ accountId, onClose, onEdit, onBalance }: { accountId: st
           </div>
           {detail.account.balance.status === 'unknown' ? <p className="text-body text-fg-2">{detail.account.balance.explanation}</p> : null}
           {detail.conflicts.length > 0 ? (
-            <div className="rounded-md border border-border bg-warning-soft p-4">
+            <div className="bg-hover p-4">
               <p className="flex items-center gap-2 text-body font-medium text-fg">
-                <AlertTriangle className="size-4 text-warning" aria-hidden />
+                <AlertTriangle className="size-4 text-flag" aria-hidden />
                 {detail.conflicts.map((c) => c.keyLabel).join(', ')} conflict
               </p>
               <p className="mt-1 text-body text-fg-2">Sources disagree. Pick the value that matches your agreement; the other is kept as superseded and can be reopened.</p>
@@ -441,12 +441,12 @@ function AccountSheet({ accountId, onClose, onEdit, onBalance }: { accountId: st
               </ul>
             )}
           </section>
-          <section className="border-t border-border pt-4">
+          <section className="pt-4">
             <h3 className="mb-3 text-body font-semibold text-fg">Add a term</h3>
             <AddTerm accountId={detail.account.id} />
           </section>
           {detail.balanceHistory.length > 0 ? (
-            <section className="border-t border-border pt-4">
+            <section className="pt-4">
               <h3 className="text-body font-semibold text-fg">Recent balance history</h3>
               <ul className="mt-2 flex flex-col">
                 {detail.balanceHistory
@@ -457,13 +457,13 @@ function AccountSheet({ accountId, onClose, onEdit, onBalance }: { accountId: st
                       <span className="text-fg-2">
                         {formatShortDate(h.date)}, {h.date.slice(0, 4)} · {h.source === 'plaid' ? 'linked' : h.source}
                       </span>
-                      {h.cents === null ? <span className="text-fg-3">Unknown</span> : <Money cents={h.cents} tone="plain" />}
+                      {h.cents === null ? <UnknownValue reason="No balance was recorded on this date." /> : <Money cents={h.cents} />}
                     </li>
                   ))}
               </ul>
             </section>
           ) : null}
-          <section className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+          <section className="flex flex-wrap justify-end gap-2 pt-4">
             {detail.account.isManual ? (
               <Button variant="danger" onClick={() => window.confirm(`Delete ${detail.account.name}? Its balance history and terms are removed. This cannot be undone.`) && remove.mutate(undefined)}>
                 Delete
@@ -483,23 +483,23 @@ function AccountSheet({ accountId, onClose, onEdit, onBalance }: { accountId: st
 
 function AccountRow({ account, onOpen, onBalance }: { account: AccountSummary; onOpen: () => void; onBalance: () => void }) {
   return (
-    <li className="grid grid-cols-1 gap-2 border-t border-border py-3 first:border-t-0 sm:grid-cols-[1fr_auto_auto] sm:items-center sm:gap-4">
-      <button type="button" onClick={onOpen} className="min-w-0 text-left">
+    <li className="grid grid-cols-[1fr_auto] items-center gap-2 py-3 sm:grid-cols-[1fr_auto_auto] sm:gap-4">
+      <button type="button" onClick={onOpen} className="col-span-2 min-w-0 text-left sm:col-span-1">
         <p className="flex flex-wrap items-center gap-2 text-body font-medium text-fg">
           <span className="truncate">
             {account.name}
-            {account.mask ? <span className="text-fg-3"> ••{account.mask}</span> : null}
+            {account.mask ? <span className="text-fg-2"> ••{account.mask}</span> : null}
           </span>
-          {account.supersededBy ? <Badge tone="info">Merged into linked</Badge> : null}
+          {account.supersededBy ? <Badge>Merged into linked</Badge> : null}
         </p>
-        <p className="text-caption text-fg-3">
+        <p className="text-caption text-fg-2">
           {ROLE_LABEL[account.role] ?? account.role}
           {account.includeInSafeToSpend ? ' · Safe to spend' : ''}
           {account.includeInEmergencyReserve ? ' · Emergency reserve' : ''}
         </p>
       </button>
       <div className="sm:text-right">
-        <FigureValue figure={account.balance} tone="plain" />
+        <FigureValue figure={account.balance} />
       </div>
       <div className="flex justify-end gap-2">
         {account.isManual && !account.supersededBy ? (
@@ -534,7 +534,7 @@ function InstitutionCard({ institution, onOpen, onBalance, onRelink, plaidReady 
         title={
           <span className="flex flex-wrap items-center gap-2">
             {institution.name}
-            {manual ? <Badge tone="neutral">Manual</Badge> : institution.provider === 'demo' ? <Badge tone="info">Demo</Badge> : needsRelink ? <Badge tone="negative">Needs sign-in</Badge> : institution.status === 'error' ? <Badge tone="negative">Sync error</Badge> : <Badge tone="positive">Linked</Badge>}
+            {manual ? <Badge>Manual</Badge> : institution.provider === 'demo' ? <Badge>Demo</Badge> : needsRelink ? <Badge tone="flag">Needs sign-in</Badge> : institution.status === 'error' ? <Badge tone="flag">Sync error</Badge> : <Badge>Linked</Badge>}
           </span>
         }
         description={manual ? (institution.accounts.some((a) => a.linkPrompt) ? 'Not linked yet. Link it to keep the balance current automatically.' : 'Manual') : institution.statusMessage ?? syncText(institution.lastSuccessfulSyncAt)}
@@ -645,36 +645,40 @@ export function AccountsPage() {
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         </Card>
       ) : (
-        <div className="flex flex-col gap-6">
-          {meta.data?.demoData ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-info-soft px-4 py-3 text-body text-fg">
-              <span>These are demo accounts with fake names and amounts. Clear demo data in Settings when you are ready to use your own.</span>
+        <div className="flex w-full max-w-[960px] flex-col gap-12">
+          {meta.data?.demoData || !plaidReady || data.mergeSuggestions.length > 0 ? (
+            <div className="flex flex-col gap-3">
+              {meta.data?.demoData ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-hover px-4 py-3 text-body text-fg">
+                  <span>These are demo accounts with fake names and amounts. Clear demo data in Settings when you are ready to use your own.</span>
+                </div>
+              ) : null}
+              {!plaidReady ? (
+                <div className="flex items-start gap-3 bg-hover px-4 py-3 text-body text-fg-2">
+                  <Building2 className="size-4 shrink-0 text-fg-2" aria-hidden />
+                  <span>Plaid isn’t configured, so linking is off. Add your keys to <code className="font-mono text-caption">.env.local</code> and restart (README → “Plaid keys”). Manual accounts and imports work without it.</span>
+                </div>
+              ) : null}
+              {data.mergeSuggestions.map((m) => (
+                <div key={m.manualAccountId} className="flex flex-wrap items-center justify-between gap-3 bg-hover px-4 py-3">
+                  <p className="flex items-center gap-2 text-body text-fg">
+                    <CheckCircle2 className="size-4 text-accent" aria-hidden />
+                    <span>
+                      <span className="font-medium">{m.manualLabel}</span> now arrives linked as {m.linkedLabel}. The manual copy is already excluded from totals.
+                    </span>
+                  </p>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="primary" onClick={() => retire.mutate(m.manualAccountId)}>
+                      Retire manual copy
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => unsupersede.mutate(m.manualAccountId)}>
+                      Not the same account
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : null}
-          {!plaidReady ? (
-            <div className="flex flex-wrap items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-body text-fg-2">
-              <Building2 className="size-4 shrink-0 text-fg-3" aria-hidden />
-              <span>Plaid isn’t configured, so linking is off. Add your keys to <code className="font-mono text-caption">.env.local</code> and restart (README → “Plaid keys”). Manual accounts and imports work without it.</span>
-            </div>
-          ) : null}
-          {data.mergeSuggestions.map((m) => (
-            <div key={m.manualAccountId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-accent-soft px-4 py-3">
-              <p className="flex items-center gap-2 text-body text-fg">
-                <CheckCircle2 className="size-4 text-accent" aria-hidden />
-                <span>
-                  <span className="font-medium">{m.manualLabel}</span> now arrives linked as {m.linkedLabel}. The manual copy is already excluded from totals.
-                </span>
-              </p>
-              <div className="flex gap-2">
-                <Button size="sm" variant="primary" onClick={() => retire.mutate(m.manualAccountId)}>
-                  Retire manual copy
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => unsupersede.mutate(m.manualAccountId)}>
-                  Not the same account
-                </Button>
-              </div>
-            </div>
-          ))}
           {data.institutions.length === 0 ? (
             <Card>
               <EmptyState icon={Wallet} title="No accounts yet" body="Link an institution with Plaid, add a manual account, or import a file." action={<Button variant="primary" onClick={() => setFormOpen(true)}>Add a manual account</Button>} />

@@ -148,7 +148,7 @@ export function ImportPage() {
               </Field>
             )}
             {file && !isOfx(file.name, file.text) && mapping ? (
-              <div className="flex flex-col gap-4 border-t border-border pt-4">
+              <div className="flex flex-col gap-4 pt-4">
                 <p className="text-body font-semibold text-fg">2 · Column mapping</p>
                 {(mappings.data ?? []).length > 0 ? (
                   <Field label="Saved mapping" htmlFor="import-saved">
@@ -234,7 +234,7 @@ export function ImportPage() {
                   </div>
                 ) : null}
                 {preview.errors.length > 0 ? (
-                  <ul className="rounded-md border border-border bg-warning-soft p-3 text-body text-fg">
+                  <ul className="bg-hover p-3 text-body text-fg">
                     {preview.errors.slice(0, 5).map((e) => (
                       <li key={`${e.line}-${e.message}`}>
                         Line {e.line}: {e.message}
@@ -243,10 +243,10 @@ export function ImportPage() {
                   </ul>
                 ) : null}
                 <div className="max-h-[480px] overflow-auto">
-                  <table className="w-full text-body">
+                  <table className="table-bands w-full text-body">
                     <caption className="sr-only">Import preview</caption>
-                    <thead className="sticky top-0 bg-surface">
-                      <tr className="text-caption text-fg-3">
+                    <thead className="sticky top-0 bg-bg">
+                      <tr className="text-caption text-fg-2">
                         <th scope="col" className="py-2 text-left font-medium">Date</th>
                         <th scope="col" className="py-2 text-left font-medium">Description</th>
                         <th scope="col" className="py-2 text-left font-medium">Category</th>
@@ -256,12 +256,12 @@ export function ImportPage() {
                     </thead>
                     <tbody>
                       {preview.rows.map((row) => (
-                        <tr key={row.dedupeHash} className="border-t border-border">
+                        <tr key={row.dedupeHash}>
                           <td className="py-2 pr-2 tabular text-fg-2">{formatShortDate(row.date)}</td>
                           <td className="max-w-[260px] truncate py-2 pr-2 text-fg">{row.description}</td>
-                          <td className="py-2 pr-2">{row.categoryId ? <CategoryChip categoryId={row.categoryId} /> : <span className="text-fg-3">Rules apply on import</span>}</td>
-                          <td className="py-2 text-right"><Money cents={row.amountCents} tone="plain" className={row.amountCents > 0 ? 'text-positive' : ''} /></td>
-                          <td className="py-2 text-right">{row.duplicate ? <Badge tone="neutral">Duplicate</Badge> : <Badge tone="positive">New</Badge>}</td>
+                          <td className="py-2 pr-2">{row.categoryId ? <CategoryChip categoryId={row.categoryId} /> : <span className="text-fg-2">Rules apply on import</span>}</td>
+                          <td className="py-2 text-right"><Money cents={row.amountCents} /></td>
+                          <td className="py-2 text-right">{row.duplicate ? <Badge>Duplicate</Badge> : <Badge>New</Badge>}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -281,15 +281,15 @@ export function ImportPage() {
             ) : (
               <ul>
                 {(batches.data ?? []).map((b) => (
-                  <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-border py-3 first:border-t-0">
+                  <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div>
                       <p className="text-body font-medium text-fg">{b.fileName}</p>
-                      <p className="text-caption text-fg-3">
+                      <p className="text-caption text-fg-2">
                         {b.accountLabel} · {b.rowCount} added · {b.duplicateCount} duplicates skipped · {formatShortDate(b.createdAt.slice(0, 10) as never)}
                       </p>
                     </div>
                     {b.status === 'undone' ? (
-                      <Badge tone="neutral">Undone</Badge>
+                      <Badge>Undone</Badge>
                     ) : b.canUndo ? (
                       <Button
                         size="sm"

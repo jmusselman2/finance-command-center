@@ -156,7 +156,14 @@ A ChatGPT dashboard export (`schemaVersion` 1, USD, dated today or earlier) can 
 ## UI
 
 - Theme preference lives in `localStorage` so it applies before first paint (no flash). The `theme` field in stored settings is not used.
-- Category palette: 12 hues for spending categories plus two neutrals (Interest & fees, Other). Income/transfer categories use the neutral text color. The income chart series is a neutral (not green) so it never collides with the Groceries/Food hue; the net line uses the accent.
+- The weakest quality determines the mark under a figure. In order, these are unknown (hatched gap), conflicting rate (warning and words), stale (dashes), inferred or conditional (dots), entered (solid), worked out (double) and linked or imported (plain). Missing provenance on a known target counts as entered. Tooltips and screen-reader labels explain the marks.
+- Conditional inputs count toward `inferredCount` in totals, including Weekly Review. This changes the uncertainty label without changing cents. Excluded unknowns are named separately. A zero total with exclusions reads “Unknown” because the response cannot establish a known zero. Staleness takes precedence over inference.
+- Current balances can still be weeks old. Keep older linked and imported dates visible when today is available, preserve entered dates and stale ages, and never guess today's date while metadata loads.
+- Emergency reserve progress is a reference beside safe to spend. Only obligations and planned sinking-fund set-asides belong in held cash. Preserve the server cash caveat. Estimated bills depend on the shared `About, ` prefix, so rendering tests start from the server calculation.
+- At 1280 px and wider, a 55–80% safe share and an amount of at most 11 characters allow proportional columns. Other splits use a scale bar and stacked text. Keeping the full calculation and notes takes priority over fitting two alerts above the fold.
+- Bahnschrift uses the Windows system installation with DIN Alternate, Segoe UI and sans-serif fallbacks. No bundled or remote font is needed. The body uses 15 px text while the 14 px root preserves spacing.
+- Magenta is the single alarm color for actions, errors, deletion and overages. Negative amounts use a true minus. Category colors are limited to comparison charts and the Settings picker. Other icons are neutral. Overview category bars share the accent.
+- Keep uncertainty lines distinct from decoration. Separate sections by space, use alternating table tints, and avoid animating amounts through incorrect values. Paychecks are estimated events, so the timeline uses dotted bars.
 - Tables collapse to stacked rows below 768px; the sidebar becomes a drawer.
 - In empty mode (no accounts) the Overview and Weekly Review show a first-run state instead of `$0.00` totals.
 

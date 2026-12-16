@@ -189,7 +189,7 @@ function CategoryDialog({ category, open, onOpenChange }: { category: Category |
           <p className="mb-2 text-body font-medium text-fg">Icon</p>
           <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Category icon">
             {ICON_NAMES.map((icon) => (
-              <button key={icon} type="button" role="radio" aria-checked={draft.icon === icon} aria-label={icon} onClick={() => setDraft({ ...draft, icon })} className={cn('flex size-8 items-center justify-center rounded-md border transition-ui', draft.icon === icon ? 'border-accent bg-accent-soft text-accent' : 'border-border text-fg-2 hover:bg-hover')}>
+              <button key={icon} type="button" role="radio" aria-checked={draft.icon === icon} aria-label={icon} onClick={() => setDraft({ ...draft, icon })} className={cn('flex size-8 items-center justify-center rounded-sm transition-ui', draft.icon === icon ? 'bg-water text-fg' : 'text-fg-2 hover:bg-hover')}>
                 <CategoryIcon icon={icon} />
               </button>
             ))}
@@ -210,7 +210,7 @@ function CategoriesCard() {
     <Card>
       <CardHeader
         title="Categories"
-        description="Each category keeps one color everywhere: chips, charts and legends."
+        description="Each category keeps one color in every chart."
         actions={
           <Button
             size="sm"
@@ -227,10 +227,10 @@ function CategoriesCard() {
       <CardBody>
         <ul className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
           {list.map((category) => (
-            <li key={category.id} className={cn('flex items-center justify-between gap-3 border-t border-border py-2', category.archived && 'opacity-60')}>
+            <li key={category.id} className={cn('flex items-center justify-between gap-3 py-2', category.archived && 'opacity-60')}>
               <span className="flex min-w-0 items-center gap-2">
                 <CategoryChip categoryId={category.id} />
-                <span className="truncate text-caption text-fg-3">
+                <span className="truncate text-caption text-fg-2">
                   {category.groupName}
                   {category.isEssential ? ' · essential' : ''}
                   {category.treatment !== 'expense' ? ` · ${category.treatment}` : ''}
@@ -306,11 +306,11 @@ function RulesCard() {
         ) : (
           <ul>
             {(rules.data ?? []).map((rule) => (
-              <li key={rule.id} className="flex items-center justify-between gap-3 border-t border-border py-2 text-body first:border-t-0">
+              <li key={rule.id} className="flex items-center justify-between gap-3 py-2 text-body">
                 <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="text-fg-2">{rule.matchType === 'contains' ? 'Contains' : 'Is'}</span>
                   <span className="font-medium text-fg">“{rule.pattern}”</span>
-                  <span className="text-fg-3">→</span>
+                  <span className="text-fg-2">→</span>
                   <span style={{ color: categoryColor(get(rule.categoryId)) }}>{get(rule.categoryId)?.name ?? rule.categoryId}</span>
                 </span>
                 <Button size="icon-sm" variant="ghost" aria-label={`Delete rule ${rule.pattern}`} onClick={() => remove.mutate(rule.id)}>
@@ -375,7 +375,7 @@ function HouseholdCard() {
         </label>
         <Textarea id="household-json" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} className="h-[360px] font-mono text-caption leading-5" aria-invalid={error !== null} />
         {error ? (
-          <p className="text-body text-negative" role="alert">
+          <p className="text-body text-flag" role="alert">
             {error}
           </p>
         ) : null}
@@ -429,9 +429,9 @@ function DataCard() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="flex items-center gap-2 text-body font-medium text-fg">
-              Demo data {meta.data?.demoData ? <Badge tone="info">On</Badge> : <Badge tone="neutral">Off</Badge>}
+              Demo data {meta.data?.demoData ? <Badge>On</Badge> : <Badge>Off</Badge>}
             </p>
-            <p className="text-caption text-fg-3">Synthetic accounts with fake names, last 4s and amounts, safe for screenshots.</p>
+            <p className="text-caption text-fg-2">Synthetic accounts with fake names, last 4s and amounts, safe for screenshots.</p>
           </div>
           {meta.data?.demoData ? (
             <Button variant="danger" loading={clear.isPending} onClick={() => window.confirm('Clear all demo data? Your household configuration will be set up in its place.') && clear.mutate(undefined)}>
@@ -443,7 +443,7 @@ function DataCard() {
             </Button>
           )}
         </div>
-        <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+        <div className="flex flex-wrap gap-2 pt-4">
           <Button asChild>
             <a href="/api/export/json" download>
               <Download aria-hidden />
@@ -463,14 +463,14 @@ function DataCard() {
             </a>
           </Button>
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+        <div className="flex flex-wrap items-center gap-2 pt-4">
           <Button asChild variant="primary">
             <a href="/api/backup" download>
               <Database aria-hidden />
               Download SQLite backup
             </a>
           </Button>
-          <label className={cn('inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-4 text-body font-medium text-fg transition-ui hover:bg-hover', restoring && 'opacity-50')}>
+          <label className={cn('inline-flex h-9 cursor-pointer items-center gap-2 bg-hover px-4 text-body font-medium text-fg transition-ui hover:bg-hover', restoring && 'opacity-50')}>
             <Upload className="size-4" aria-hidden />
             Restore from backup…
             <input type="file" accept=".sqlite,.db,application/octet-stream" className="sr-only" onChange={(e) => void restore(e.target.files?.[0])} disabled={restoring} />
@@ -487,13 +487,13 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" />
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-12">
         <Card>
           <CardHeader title="Appearance" />
           <CardBody className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <p className="text-body font-medium text-fg">Theme</p>
-              <p className="text-caption text-fg-3">System follows Windows’ light/dark setting.</p>
+              <p className="text-caption text-fg-2">System follows Windows’ light/dark setting.</p>
             </div>
             <SegmentedControl<ThemePreference>
               ariaLabel="Theme"

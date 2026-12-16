@@ -16,6 +16,8 @@ import { cents, maxCents, negCents, subCents, sumCents, type Cents } from '../mo
 import type { Figure } from '../schemas/primitives';
 import { derivedFigure, unknownFigure } from './provenance';
 
+export const ESTIMATED_PREFIX = 'About, ';
+
 export interface SafeToSpendInput {
   today: CalendarDate;
   nextPayday: CalendarDate | null;
@@ -76,7 +78,7 @@ export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendResult {
     if (p.figure.cents !== null) lines.push({ label: p.label, detail: p.figure.provenance ? `As of ${formatShortDate(p.figure.provenance.asOf)}` : null, amount: p.figure.cents, kind: 'cash' });
   }
   for (const o of input.obligations) {
-    const due = `${o.approximate ? 'About, due ' : 'Due '}${formatShortDate(o.date)}`;
+    const due = `${o.approximate ? ESTIMATED_PREFIX + 'due ' : 'Due '}${formatShortDate(o.date)}`;
     lines.push({ label: o.label, detail: o.paid === null ? `${due}. Can’t tell if it’s paid` : due, amount: negCents(o.amount), kind: 'obligation' });
   }
   for (const r of input.sinkingReserves) {

@@ -8,7 +8,7 @@ export const DropdownTrigger = RadixDropdown.Trigger;
 export function DropdownContent({ children, align = 'end' }: { children: ReactNode; align?: 'start' | 'end' }) {
   return (
     <RadixDropdown.Portal>
-      <RadixDropdown.Content align={align} sideOffset={4} className="z-50 min-w-48 animate-in rounded-md border border-border bg-raised p-1 shadow-pop">
+      <RadixDropdown.Content align={align} sideOffset={4} className="z-50 min-w-48 animate-in rounded-sm border border-border-strong bg-raised p-1 shadow-pop">
         {children}
       </RadixDropdown.Content>
     </RadixDropdown.Portal>
@@ -20,13 +20,14 @@ export function DropdownItem({ children, onSelect, destructive, disabled }: { ch
     <RadixDropdown.Item
       onSelect={onSelect}
       {...(disabled === undefined ? {} : { disabled })}
-      className={cn('flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-body outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-hover [&_svg]:size-4', destructive ? 'text-negative' : 'text-fg')}
+      className={cn('flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-body outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-water [&_svg]:size-4', destructive ? 'text-flag data-[highlighted]:text-fg' : 'text-fg')}
     >
       {children}
     </RadixDropdown.Item>
   );
 }
 
+/** Space, not a line: groups of items are told apart by the gap. */
 export function DropdownSeparator() {
-  return <RadixDropdown.Separator className="my-1 h-px bg-border" />;
+  return <RadixDropdown.Separator className="h-2" />;
 }

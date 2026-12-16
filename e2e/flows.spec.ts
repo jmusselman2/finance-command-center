@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { PORTS } from '../playwright.config';
 import { setTheme, settle, watchConsole } from './helpers';
 
@@ -6,17 +6,117 @@ test.beforeEach(async ({ page }) => {
   await setTheme(page, 'light');
 });
 
-test('overview shows KPIs, safe-to-spend math and needs-attention', async ({ page }) => {
+test('overview opens with safe to spend, then the timeline, attention and net worth', async ({ page }) => {
   const consoleWatch = watchConsole(page);
   await page.goto('/');
   await settle(page, 'Overview');
-  await expect(page.getByRole('heading', { name: 'Tracked net worth' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Safe to spend until/u })).toBeVisible();
+  await expect(page.getByText(/Emergency reserve:.*short of target/u)).toBeVisible();
+  await expect(page.locator('section.grid .bg-held').last()).toHaveCSS('background-color', 'rgb(239, 221, 170)');
+  await expect(page.locator('main .hero-lines .line-worked-out')).toHaveCSS('border-bottom-style', 'double');
+  await expect(page.getByText('Tracked so far')).toBeVisible();
   await expect(page.getByText('excludes 3 unknowns')).toBeVisible();
-  await page.getByRole('button', { name: 'How safe to spend is calculated' }).hover();
-  await expect(page.getByText('How this is calculated')).toBeVisible();
   await expect(page.getByText(/rate conflict/iu)).toBeVisible();
   await expect(page.getByText('$0.00 Unknown')).toHaveCount(0);
+  // Net worth includes a stale 401(k), so it must not look linked.
+  await expect(page.locator('main .line-stale').filter({ hasText: '$63,354.70' })).toBeVisible();
+  // A safe share over 80% stacks the regions. Both alerts must remain reachable.
+  const items = page.getByRole('region', { name: 'Needs attention' }).getByRole('listitem');
+  await expect(items).toHaveCount(6);
+  await items.nth(1).scrollIntoViewIfNeeded();
+  await expect(items.nth(1)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Show 5 more', { exact: false })).toBeVisible();
+  await expect(page.locator('main .hero-lines')).toContainText('$18,738.99');
+  await page.getByText('Cash by account').click();
+  await expect(page.getByText(/Everyday Checking.*8,612/u)).toBeVisible();
   consoleWatch.assertClean();
+});
+
+test('the timeline switches to a list, and "See timeline" scrolls to it', async ({ page }) => {
+  await page.goto('/');
+  await settle(page, 'Overview');
+  const list = page.locator('#timeline ol').first();
+  await page.getByRole('button', { name: 'Show as list' }).click();
+  await expect(page.locator('#timeline svg[viewBox]').first()).toBeHidden();
+  await expect(list.getByText('Auto loan')).toBeVisible();
+  await page.getByRole('button', { name: 'Show as chart' }).click();
+  await expect(page.locator('#timeline svg[viewBox]').first()).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('link', { name: /^See timeline/u }).click();
+  await expect(page.getByRole('heading', { name: 'Next 30 days' })).toBeInViewport();
+  // A second click must work too, although the address no longer changes.
+  await page.getByRole('link', { name: /^See timeline/u }).click();
+  await expect(page.getByRole('heading', { name: 'Next 30 days' })).toBeInViewport();
+});
+
+test('the certainty key is in the sidebar and the phone drawer', async ({ page }) => {
+  await page.goto('/');
+  await settle(page, 'Overview');
+  await expect(page.getByRole('heading', { name: 'How well it’s known' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'How well it’s known' })).toBeVisible();
+});
+
+/** Serves an edited copy of a real response. */
+async function editResponse<T>(page: Page, path: string, edit: (body: T) => void) {
+  await page.route(`**${path}`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as T;
+    edit(body);
+    await route.fulfill({ response, json: body });
+  });
+}
+
+test('weekly review does not claim $0.00 before any transaction exists', async ({ page }) => {
+  await editResponse<{ budget: object }>(page, '/api/review', (body) => {
+    const coverage = { status: 'none', from: null, through: null, missing: [], note: 'No transactions yet.' };
+    Object.assign(body, { coverage, moneyIn: null, moneyOut: null, irregularIn: 0, typicalIn: null, typicalOut: null, topSpends: [] });
+    Object.assign(body.budget, { coverage, spent: null, budgetedSpent: null, overCategories: [] });
+  });
+  await page.goto('/review');
+  await settle(page, 'Weekly Review');
+  for (const label of ['Money in', 'Spending']) await expect(page.getByText(label, { exact: true }).locator('..')).toContainText('Unknown');
+  await expect(page.getByText(/^Spent/u)).toContainText('Unknown');
+});
+
+test('holdings totals are no more certain than the account balance', async ({ page }) => {
+  await editResponse<{ accounts: Array<{ balance: { status: string; staleDays: number | null } }> }>(page, '/api/investments', (body) => {
+    for (const account of body.accounts) Object.assign(account.balance, { status: 'stale', staleDays: 10 });
+  });
+  await page.goto('/investments');
+  await settle(page, 'Investments');
+  const totals = page.getByRole('row').filter({ hasText: 'Holdings total' });
+  await expect(totals.first().locator('.line-stale')).toBeVisible();
+  await expect(totals.locator('.line-worked-out')).toHaveCount(0);
+  await expect(page.locator('dl').filter({ hasText: 'Net equity' }).locator('.line-stale')).toHaveCount(2);
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('tapping a figure or an info button opens its explanation, and a second tap closes it', async ({ page }) => {
+    await page.goto('/debt');
+    await settle(page, 'Debt');
+    const tooltip = page.getByRole('tooltip');
+    // The tooltip used to flash open for a few milliseconds, so wait before looking.
+    const settled = () => page.waitForTimeout(400);
+    const inferred = page.locator('main .line-inferred').first();
+    await inferred.tap();
+    await settled();
+    await expect(tooltip).toContainText('Inferred.');
+    await inferred.tap();
+    await settled();
+    await expect(tooltip).toHaveCount(0);
+
+    await page.goto('/');
+    await settle(page, 'Overview');
+    await page.getByRole('button', { name: 'Why each amount is held back' }).tap();
+    await settled();
+    await expect(tooltip).toContainText('Auto loan');
+    await page.getByRole('heading', { name: 'Next 30 days' }).tap();
+    await expect(tooltip).toHaveCount(0);
+  });
 });
 
 test('Ctrl+K reaches every page', async ({ page }) => {
@@ -46,6 +146,21 @@ test('transactions: / focuses search, j/k move, c sets the category', async ({ p
   await expect(page.locator('body')).toBeFocused();
 });
 
+test('a selected transaction is marked by more than its tint', async ({ page }) => {
+  await page.goto('/transactions');
+  await settle(page, 'Transactions');
+  await page.getByRole('checkbox', { name: /^Select / }).first().click();
+  const row = page.locator('[role="row"][aria-selected="true"]').first();
+  await expect(row).toHaveCSS('box-shadow', /inset/u);
+});
+
+test('chart axis labels use the secondary text color, not the library default', async ({ page }) => {
+  await page.goto('/net-worth');
+  await settle(page, 'Net Worth');
+  const label = page.locator('.recharts-wrapper text').filter({ hasText: '$35k' }).first();
+  await expect(label).toHaveCSS('fill', 'rgb(74, 98, 112)');
+});
+
 test('add a manual account and record its balance with evidence', async ({ page }) => {
   await page.goto('/accounts');
   await settle(page, 'Accounts & Sync');
@@ -60,7 +175,7 @@ test('add a manual account and record its balance with evidence', async ({ page 
   await page.getByRole('textbox', { name: 'Evidence', exact: true }).fill('Dec statement');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('listitem').filter({ hasText: 'Holiday Savings' })).toContainText('$1,250.00');
-  await expect(page.getByRole('listitem').filter({ hasText: 'Holiday Savings' })).toContainText('Manual · as of Dec 13');
+  await expect(page.getByRole('listitem').filter({ hasText: 'Holiday Savings' })).toContainText('Entered by you, Dec 13');
 });
 
 test('promo tracker and conflict resolution on the debt page', async ({ page }) => {
@@ -69,6 +184,12 @@ test('promo tracker and conflict resolution on the debt page', async ({ page }) 
   await expect(page.getByText('Required payment')).toBeVisible();
   await expect(page.getByText(/This card also carries new purchases/u)).toBeVisible();
   await expect(page.getByText('Conflict').first()).toBeVisible();
+});
+
+test('weekly review identifies budgeted spending as a computed amount', async ({ page }) => {
+  await page.goto('/review');
+  await settle(page, 'Weekly Review');
+  await expect(page.getByText(/^Spent /u).locator('.line-worked-out')).toBeVisible();
 });
 
 test('weekly review copies Markdown', async ({ page, context }) => {

@@ -1,5 +1,5 @@
 import type { Category } from '@shared/schemas/api';
-import { categoryColor, CategoryIcon } from '../components/category';
+import { CategoryIcon } from '../components/category';
 import type { SelectOption } from '../components/ui/select';
 
 export function categoryOptions(categories: readonly Category[], options: { includeUncategorized?: boolean; includeAll?: boolean } = {}): SelectOption[] {
@@ -13,7 +13,7 @@ export function categoryOptions(categories: readonly Category[], options: { incl
       label: category.name,
       group: category.treatment === 'expense' ? category.groupName : category.treatment === 'income' ? 'Income' : 'Transfers (not spending)',
       icon: (
-        <span style={{ color: categoryColor(category) }} className="flex">
+        <span className="flex">
           <CategoryIcon icon={category.icon} />
         </span>
       ),

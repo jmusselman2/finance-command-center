@@ -7,7 +7,7 @@ import { useTheme } from '../lib/theme';
 import { useToast } from '../lib/toast';
 import { NAV_ITEMS } from './nav';
 
-const itemClass = 'flex h-9 cursor-default items-center gap-3 rounded-sm px-3 text-body text-fg outline-none data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:text-fg-2';
+const itemClass = 'flex h-9 cursor-default items-center gap-3 rounded-sm px-3 text-body text-fg outline-none data-[selected=true]:bg-water [&_svg]:size-4';
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
@@ -21,16 +21,16 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="fixed inset-0 z-40 bg-overlay" />
-        <RadixDialog.Content className="fixed top-[15vh] left-1/2 z-50 w-[calc(100vw-32px)] max-w-[560px] -translate-x-1/2 animate-in overflow-hidden rounded-lg border border-border bg-raised shadow-pop" aria-describedby={undefined}>
+        <RadixDialog.Content className="fixed top-[15vh] left-1/2 z-50 w-[calc(100vw-32px)] max-w-[560px] -translate-x-1/2 animate-in overflow-hidden rounded-sm border border-border-strong bg-raised shadow-pop" aria-describedby={undefined}>
           <RadixDialog.Title className="sr-only">Command palette</RadixDialog.Title>
           <Cmdk label="Command palette" loop>
-            <div className="flex items-center gap-3 border-b border-border px-4">
-              <Search className="size-4 text-fg-3" aria-hidden />
-              <Cmdk.Input placeholder="Search pages and actions…" className="h-12 flex-1 bg-transparent text-emph text-fg outline-none placeholder:text-fg-3" />
+            <div className="flex items-center gap-3 px-4">
+              <Search className="size-4 text-fg-2" aria-hidden />
+              <Cmdk.Input placeholder="Search pages and actions…" className="h-12 flex-1 bg-transparent text-emph text-fg outline-none placeholder:text-fg-2" />
             </div>
             <Cmdk.List className="max-h-[360px] overflow-y-auto p-2">
               <Cmdk.Empty className="px-3 py-6 text-center text-body text-fg-2">No matches.</Cmdk.Empty>
-              <Cmdk.Group heading="Pages" className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:text-fg-3">
+              <Cmdk.Group heading="Pages" className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:text-fg-2">
                 {NAV_ITEMS.map((item) => (
                   <Cmdk.Item key={item.to} value={`${item.label} ${item.keywords}`} onSelect={() => run(() => void navigate(item.to))} className={itemClass}>
                     <item.icon aria-hidden />
@@ -38,7 +38,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                   </Cmdk.Item>
                 ))}
               </Cmdk.Group>
-              <Cmdk.Group heading="Actions" className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:text-fg-3">
+              <Cmdk.Group heading="Actions" className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:text-fg-2">
                 <Cmdk.Item value="sync now refresh" onSelect={() => run(async () => { await api.sync(); notify('success', 'Sync finished.'); })} className={itemClass}>
                   <RefreshCw aria-hidden />
                   Sync now

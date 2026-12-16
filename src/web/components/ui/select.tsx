@@ -48,7 +48,7 @@ export function Select({
         aria-label={ariaLabel}
         aria-invalid={invalid || undefined}
         className={cn(
-          'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 text-left text-body text-fg transition-ui hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent-soft focus-visible:outline-none data-[placeholder]:text-fg-3 aria-[invalid=true]:border-negative',
+          'flex h-9 w-full items-center justify-between gap-2 rounded-sm border border-border-strong bg-surface px-3 text-left text-body text-fg transition-ui hover:border-accent data-[placeholder]:text-fg-2 aria-[invalid=true]:border-flag',
           className,
           triggerClassName,
         )}
@@ -57,27 +57,27 @@ export function Select({
           <RadixSelect.Value {...(placeholder === undefined ? {} : { placeholder })} />
         </span>
         <RadixSelect.Icon>
-          <ChevronDown className="size-4 text-fg-3" aria-hidden />
+          <ChevronDown className="size-4 text-fg-2" aria-hidden />
         </RadixSelect.Icon>
       </RadixSelect.Trigger>
       <RadixSelect.Portal>
-        <RadixSelect.Content position="popper" sideOffset={4} {...(returnFocus ? {} : { onCloseAutoFocus: (event: Event) => event.preventDefault() })} className="z-50 max-h-[min(360px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-md border border-border bg-raised shadow-pop">
+        <RadixSelect.Content position="popper" sideOffset={4} {...(returnFocus ? {} : { onCloseAutoFocus: (event: Event) => event.preventDefault() })} className="z-50 max-h-[min(360px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-sm border border-border-strong bg-raised shadow-pop">
           <RadixSelect.Viewport className="p-1">
             {groups.map((group) => (
               <RadixSelect.Group key={group || 'default'}>
-                {group ? <RadixSelect.Label className="px-2 pt-2 pb-1 text-caption font-medium text-fg-3">{group}</RadixSelect.Label> : null}
+                {group ? <RadixSelect.Label className="px-2 pt-2 pb-1 text-caption font-medium text-fg-2">{group}</RadixSelect.Label> : null}
                 {options
                   .filter((o) => (o.group ?? '') === group)
                   .map((option) => (
                     <RadixSelect.Item
                       key={option.value}
                       value={option.value}
-                      className="relative flex h-8 cursor-default items-center gap-2 rounded-sm pr-8 pl-2 text-body text-fg outline-none select-none data-[highlighted]:bg-hover"
+                      className="relative flex h-8 cursor-default items-center gap-2 rounded-sm pr-8 pl-2 text-body text-fg outline-none select-none data-[highlighted]:bg-water"
                     >
                       {option.icon}
                       <RadixSelect.ItemText>{option.label}</RadixSelect.ItemText>
                       <RadixSelect.ItemIndicator className="absolute right-2">
-                        <Check className="size-4 text-accent" aria-hidden />
+                        <Check className="size-4" aria-hidden />
                       </RadixSelect.ItemIndicator>
                     </RadixSelect.Item>
                   ))}

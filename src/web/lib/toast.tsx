@@ -28,10 +28,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2" role="region" aria-label="Notifications" aria-live="polite">
         {toasts.map((toast) => (
-          <div key={toast.id} className="pointer-events-auto flex animate-in items-start gap-3 rounded-lg border border-border bg-raised p-3 shadow-pop">
-            {toast.tone === 'success' ? <span className="flex h-5 items-center"><CheckCircle2 className="size-4 shrink-0 text-positive" aria-hidden /></span> : <span className="flex h-5 items-center"><CircleAlert className="size-4 shrink-0 text-negative" aria-hidden /></span>}
+          <div key={toast.id} className="pointer-events-auto flex animate-in items-start gap-3 rounded-sm border border-border-strong bg-raised p-3 shadow-pop">
+            {toast.tone === 'success' ? <span className="flex h-5 items-center"><CheckCircle2 className="size-4 shrink-0 text-fg-2" aria-hidden /></span> : <span className="flex h-5 items-center"><CircleAlert className="size-4 shrink-0 text-flag" aria-hidden /></span>}
             <p className={cn('flex-1 text-body text-fg')}>{toast.message}</p>
-            <button type="button" onClick={() => dismiss(toast.id)} className="rounded-sm text-fg-3 transition-ui hover:text-fg" aria-label="Dismiss notification">
+            <button type="button" onClick={() => dismiss(toast.id)} className="rounded-sm text-fg-2 transition-ui hover:text-fg" aria-label="Dismiss notification">
               <X className="size-4" aria-hidden />
             </button>
           </div>

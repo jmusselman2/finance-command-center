@@ -4,9 +4,10 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 import { formatLongDate, formatShortDate } from '@shared/dates/calendar';
+import { certaintyFromInputs } from '@shared/domain/certainty';
 import { formatMoney, tryParseMoney } from '@shared/money/cents';
 import { zGoalInput, type GoalDto, type GoalInput } from '@shared/schemas/api';
-import { FigureValue, Money } from '../components/money';
+import { CertainMoney, FigureValue, Money } from '../components/money';
 import { Caption, PageHeader, StatRow } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Badge } from '../components/ui/badge';
@@ -20,12 +21,12 @@ import { api, send, useAction, useApi, useMeta } from '../lib/api';
 import { useToast } from '../lib/toast';
 
 const STATUS = {
-  on_track: { label: 'On track', tone: 'positive' },
-  behind: { label: 'Behind', tone: 'warning' },
-  complete: { label: 'Complete', tone: 'positive' },
-  needs_target: { label: 'Needs a target', tone: 'neutral' },
-  assumed: { label: 'Assumed, not verified', tone: 'warning' },
-  unknown: { label: 'Unknown', tone: 'neutral' },
+  on_track: { label: 'On track' },
+  behind: { label: 'Behind' },
+  complete: { label: 'Complete' },
+  needs_target: { label: 'Needs a target' },
+  assumed: { label: 'Assumed, not verified' },
+  unknown: { label: 'Unknown' },
 } as const;
 
 function GoalForm({ open, onOpenChange, goal }: { open: boolean; onOpenChange: (open: boolean) => void; goal: GoalDto | null }) {
@@ -126,35 +127,35 @@ function GoalCard({ goal, onEdit }: { goal: GoalDto; onEdit: () => void }) {
   const { notify } = useToast();
   const remove = useAction(() => send(`/api/goals/${goal.id}`, 'DELETE'), { onSuccess: () => notify('success', 'Goal deleted.') });
   return (
-    <Card className="flex flex-col p-6">
+    <Card className="flex flex-col">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-emph font-semibold text-fg">{goal.name}</h2>
-          <p className="text-caption text-fg-3">{goal.targetDate ? `By ${formatLongDate(goal.targetDate)}` : 'No deadline'}{goal.links.length > 0 ? ` · ${goal.links.join(', ')}` : ''}</p>
+          <p className="text-caption text-fg-2">{goal.targetDate ? `By ${formatLongDate(goal.targetDate)}` : 'No deadline'}{goal.links.length > 0 ? ` · ${goal.links.join(', ')}` : ''}</p>
         </div>
-        <Badge tone={status.tone}>{status.label}</Badge>
+        <Badge>{status.label}</Badge>
       </div>
       <div className="mt-4 flex items-baseline justify-between gap-2">
         <FigureValue figure={goal.current} className="text-section font-semibold" />
         <span className="text-body text-fg-2">
-          {goal.kind === 'debt_payoff' ? 'left to pay' : <>of <FigureValue figure={goal.target} badge="none" /></>}
+          {goal.kind === 'debt_payoff' ? 'left to pay' : <>of <FigureValue figure={goal.target} /></>}
         </span>
       </div>
-      {goal.progressBps === null ? null : <ProgressBar className="mt-3" valueBps={goal.progressBps} label={`${goal.name} progress`} tone={goal.status === 'behind' ? 'warning' : 'accent'} />}
+      {goal.progressBps === null ? null : <ProgressBar className="mt-3" valueBps={goal.progressBps} label={`${goal.name} progress`} />}
       <p className="mt-2 text-body text-fg-2">{goal.statusDetail}</p>
       <dl className="mt-4 flex flex-col">
-        {goal.requiredMonthly !== null ? <StatRow label="Needed per month" value={<Money cents={goal.requiredMonthly} tone="plain" />} /> : null}
-        {goal.currentPace !== null ? <StatRow label={goal.kind === 'debt_payoff' ? 'Recent paydown per month' : goal.kind === 'sinking_fund' ? 'Planned per month' : 'Current pace per month'} value={<Money cents={goal.currentPace} tone="plain" />} /> : null}
+        {goal.requiredMonthly !== null ? <StatRow label="Needed per month" value={<CertainMoney cents={goal.requiredMonthly} certainty={certaintyFromInputs(goal.current, goal.target)} detail="What is left to save or pay, spread over the months left." />} /> : null}
+        {goal.currentPace !== null ? <StatRow label={goal.kind === 'debt_payoff' ? 'Recent paydown per month' : goal.kind === 'sinking_fund' ? 'Planned per month' : 'Current pace per month'} value={<Money cents={goal.currentPace} />} /> : null}
         {goal.projectedCompletion ? <StatRow label={goal.kind === 'sinking_fund' ? 'Due' : 'Projected completion'} value={<span className="tabular">{goal.projectedCompletion}</span>} /> : null}
-        {goal.strongTarget !== null ? <StatRow label="Strong (4 months)" value={<Money cents={goal.strongTarget} tone="plain" />} /> : null}
+        {goal.strongTarget !== null ? <StatRow label="Strong (4 months)" value={<Money cents={goal.strongTarget} />} /> : null}
       </dl>
       {goal.notes ? <Caption className="mt-2">{goal.notes}</Caption> : null}
       {goal.contributions.length > 0 ? (
-        <ul className="mt-4 flex flex-col gap-1 border-t border-border pt-3">
+        <ul className="mt-4 flex flex-col gap-1 pt-3">
           {goal.contributions.slice(0, 3).map((c) => (
             <li key={c.id} className="flex justify-between text-caption text-fg-2">
               <span>{formatShortDate(c.date)}</span>
-              <Money cents={c.amount} tone="plain" />
+              <Money cents={c.amount} />
             </li>
           ))}
         </ul>
@@ -177,7 +178,7 @@ function GoalCard({ goal, onEdit }: { goal: GoalDto; onEdit: () => void }) {
         ) : null}
       </div>
       {contributing ? (
-        <div className="mt-4 border-t border-border pt-4">
+        <div className="mt-4 pt-4">
           <ContributionForm goal={goal} onDone={() => setContributing(false)} />
         </div>
       ) : null}
@@ -215,13 +216,13 @@ export function GoalsPage() {
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         </Card>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-12">
           {data.goals.length === 0 ? (
             <Card>
               <EmptyState icon={Target} title="No goals yet" body="Add an emergency reserve, a payoff deadline or a planned expense." action={<Button variant="primary" onClick={() => setFormOpen(true)}>New goal</Button>} />
             </Card>
           ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-x-8 gap-y-12 md:grid-cols-2 xl:grid-cols-3">
               {data.goals.map((goal) => (
                 <GoalCard
                   key={goal.id}
@@ -239,7 +240,7 @@ export function GoalsPage() {
             <CardBody>
               <dl className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
                 {data.essentialBreakdown.map((line) => (
-                  <StatRow key={line.label} label={line.label} hint={line.basis} value={<Money cents={line.amount} tone="plain" />} />
+                  <StatRow key={line.label} label={line.label} hint={line.basis} value={<Money cents={line.amount} />} />
                 ))}
               </dl>
             </CardBody>

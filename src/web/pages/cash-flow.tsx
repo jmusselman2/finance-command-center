@@ -16,7 +16,7 @@ import { api, useApi } from '../lib/api';
 
 const SANKEY_COLORS: Record<string, string> = {
   source: 'var(--series-income)',
-  hub: 'var(--fg-3)',
+  hub: 'var(--fg-2)',
   giving: 'var(--cat-9)',
   debt: 'var(--fg-2)',
   saved: 'var(--accent)',
@@ -27,7 +27,7 @@ function useGroupColors(data: CashFlowResponse | undefined) {
   return useMemo(() => {
     const map = new Map<string, string>();
     for (const group of data?.groups ?? []) map.set(group.name, categoryColor(get(group.categoryIds[0])));
-    map.set('Uncategorized', 'var(--fg-3)');
+    map.set('Uncategorized', 'var(--fg-2)');
     return map;
   }, [data, get]);
 }
@@ -43,7 +43,7 @@ interface SankeyNodeProps {
 
 function SankeyChart({ data }: { data: CashFlowResponse }) {
   const groupColors = useGroupColors(data);
-  const colorFor = (node: { kind: string; groupName: string | null }) => (node.kind === 'spending' ? (groupColors.get(node.groupName ?? '') ?? 'var(--fg-3)') : (SANKEY_COLORS[node.kind] ?? 'var(--fg-3)'));
+  const colorFor = (node: { kind: string; groupName: string | null }) => (node.kind === 'spending' ? (groupColors.get(node.groupName ?? '') ?? 'var(--fg-2)') : (SANKEY_COLORS[node.kind] ?? 'var(--fg-2)'));
   const coverage = data.months.find((m) => m.month === data.selectedMonth)?.coverage;
   if (coverage?.status === 'none') return <EmptyState icon={Waves} title="This month is unknown" body={coverage.note ?? 'No transactions cover this month.'} />;
   if (data.sankey.links.length === 0) return <EmptyState icon={Waves} title="No flows this month" body="Income and spending for the selected month will appear here." />;
@@ -53,10 +53,10 @@ function SankeyChart({ data }: { data: CashFlowResponse }) {
     const right = payload.kind !== 'source' && payload.kind !== 'hub';
     return (
       <Layer>
-        <Rectangle x={x} y={y} width={width} height={Math.max(height, 2)} fill={colorFor(payload)} radius={2} />
+        <Rectangle x={x} y={y} width={width} height={Math.max(height, 2)} fill={colorFor(payload)} />
         <text x={right ? x - 8 : x + width + 8} y={y + height / 2} textAnchor={right ? 'end' : 'start'} dominantBaseline="middle" className="fill-[var(--fg)] text-caption">
           {payload.name}
-          <tspan className="fill-[var(--fg-3)] tabular" dx={6}>
+          <tspan className="fill-fg tabular" dx={6}>
             {formatMoney(cents(payload.value), { compact: true })}
           </tspan>
         </text>
@@ -72,7 +72,7 @@ function SankeyChart({ data }: { data: CashFlowResponse }) {
           nodePadding={24}
           margin={{ top: 8, right: 8, bottom: 8, left: 8 }}
           node={(props: unknown) => <NodeShape {...(props as SankeyNodeProps)} />}
-          link={{ stroke: 'var(--border-strong)', strokeOpacity: 0.55 }}
+          link={{ stroke: 'var(--water)', strokeOpacity: 1 }}
           iterations={32}
         >
           <ChartTooltip
@@ -125,11 +125,11 @@ export function CashFlowPage() {
           <EmptyState icon={Waves} title="No cash flow yet" body="Once transactions arrive from a linked account or an import, monthly income and spending appear here." action={<Link className="text-accent underline-offset-4 hover:underline" to="/accounts">Link an account</Link>} />
         </Card>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-12">
           <Card>
             <CardHeader title="12 months" description={['Click a month to see its breakdown.', monthGapNote(data.months)].filter((x) => x !== null).join(' ')} />
             <CardBody>
-              <Legend items={[{ label: 'Income', color: 'var(--series-income)' }, ...groupNames.map((g) => ({ label: g, color: groupColors.get(g) ?? 'var(--fg-3)' }))]} />
+              <Legend items={[{ label: 'Income', color: 'var(--series-income)' }, ...groupNames.map((g) => ({ label: g, color: groupColors.get(g) ?? 'var(--fg-2)' }))]} />
               <div className="mt-4 h-[300px]" role="img" aria-label="Monthly income and spending by group">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
@@ -151,22 +151,22 @@ export function CashFlowPage() {
                         return (
                           <ChartTooltipBox
                             title={formatMonthKeyLong(m.month)}
-                            rows={[{ label: 'Income', value: m.income, color: 'var(--series-income)' }, ...groupNames.filter((g) => (m.byGroup[g] ?? 0) !== 0).map((g) => ({ label: g, value: m.byGroup[g] ?? 0, color: groupColors.get(g) ?? 'var(--fg-3)' }))]}
+                            rows={[{ label: 'Income', value: m.income, color: 'var(--series-income)' }, ...groupNames.filter((g) => (m.byGroup[g] ?? 0) !== 0).map((g) => ({ label: g, value: m.byGroup[g] ?? 0, color: groupColors.get(g) ?? 'var(--fg-2)' }))]}
                             footer={m.net === null ? m.coverage.note : `Net ${formatMoney(m.net)}${m.coverage.note ? `. ${m.coverage.note}` : ''}`}
                           />
                         );
                       }}
                     />
-                    <Bar dataKey="income" stackId="in" fill="var(--series-income)" maxBarSize={20} radius={[3, 3, 0, 0]} isAnimationActive={false} cursor="pointer" />
-                    {groupNames.map((g, i) => (
-                      <Bar key={g} dataKey={g} stackId="out" fill={groupColors.get(g) ?? 'var(--fg-3)'} maxBarSize={20} radius={i === groupNames.length - 1 ? [3, 3, 0, 0] : 0} isAnimationActive={false} cursor="pointer" />
+                    <Bar dataKey="income" stackId="in" fill="var(--series-income)" maxBarSize={20} isAnimationActive={false} cursor="pointer" />
+                    {groupNames.map((g) => (
+                      <Bar key={g} dataKey={g} stackId="out" fill={groupColors.get(g) ?? 'var(--fg-2)'} maxBarSize={20} isAnimationActive={false} cursor="pointer" />
                     ))}
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             </CardBody>
           </Card>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
             <Card className="lg:col-span-7">
               <CardHeader title={`Where ${formatMonthKeyLong(data.selectedMonth)} went`} description={selected?.coverage.status === 'partial' ? (selected.coverage.note ?? 'Part of the month only.') : 'Income → spending groups, giving, debt payments and savings.'} />
               <CardBody>
@@ -183,21 +183,21 @@ export function CashFlowPage() {
                     <CoverageNote coverage={selected.coverage} />
                     <div className="grid grid-cols-3 gap-4">
                       <div>
-                        <p className="text-caption text-fg-3">Income</p>
-                        <KnownMoney cents={selected.income} reason={selected.coverage.note} className="text-emph font-semibold" tone="plain" />
+                        <p className="text-caption text-fg-2">Income</p>
+                        <KnownMoney cents={selected.income} reason={selected.coverage.note} className="text-emph font-semibold" />
                       </div>
                       <div>
-                        <p className="text-caption text-fg-3">Spending</p>
-                        <KnownMoney cents={selected.spending} reason={selected.coverage.note} className="text-emph font-semibold" tone="plain" />
+                        <p className="text-caption text-fg-2">Spending</p>
+                        <KnownMoney cents={selected.spending} reason={selected.coverage.note} className="text-emph font-semibold" />
                       </div>
                       <div>
-                        <p className="text-caption text-fg-3">Net</p>
+                        <p className="text-caption text-fg-2">Net</p>
                         <KnownMoney cents={selected.net} reason={selected.coverage.note} className="text-emph font-semibold" />
                       </div>
                     </div>
-                    {selected.irregularIncome !== null && selected.irregularIncome > 0 ? <p className="text-caption text-fg-3">Income includes {formatMoney(selected.irregularIncome)} irregular (not extrapolated).</p> : null}
+                    {selected.irregularIncome !== null && selected.irregularIncome > 0 ? <p className="text-caption text-fg-2">Income includes {formatMoney(selected.irregularIncome)} irregular (not extrapolated).</p> : null}
                     {data.debtPayments !== null && data.giving !== null ? (
-                      <p className="text-caption text-fg-3">
+                      <p className="text-caption text-fg-2">
                         Debt payments (loan principal + net card paydown) <span className="tabular">{formatMoney(data.debtPayments)}</span> · Giving <span className="tabular">{formatMoney(data.giving)}</span>
                       </p>
                     ) : null}
@@ -207,7 +207,7 @@ export function CashFlowPage() {
                         .filter((g) => g.total !== 0)
                         .sort((a, b) => compareCents(b.total, a.total))
                         .map((group) => (
-                          <li key={group.name} className="border-t border-border py-2 first:border-t-0">
+                          <li key={group.name} className="py-2">
                             <div className="flex items-center justify-between text-body font-medium text-fg">
                               <span>{group.name}</span>
                               <Money cents={group.total} />
@@ -224,7 +224,7 @@ export function CashFlowPage() {
                                       <CategoryChip categoryId={id} />
                                       <span className="flex items-center gap-1">
                                         <Money cents={selected.byCategory[id] ?? cents(0)} />
-                                        <ChevronRight className="size-4 text-fg-3" aria-hidden />
+                                        <ChevronRight className="size-4 text-fg-2" aria-hidden />
                                       </span>
                                     </Link>
                                   </li>
@@ -233,7 +233,7 @@ export function CashFlowPage() {
                           </li>
                         ))}
                       {(selected.byCategory['uncategorized'] ?? 0) !== 0 ? (
-                        <li className="border-t border-border py-2">
+                        <li className="py-2">
                           <Link to={`/transactions?category=uncategorized&from=${monthStart(data.selectedMonth)}&to=${endOfMonth(monthStart(data.selectedMonth))}`} className="flex h-8 items-center justify-between rounded-sm px-2 text-body text-fg-2 hover:bg-hover">
                             <span>Uncategorized</span>
                             <Money cents={selected.byCategory['uncategorized'] ?? cents(0)} />

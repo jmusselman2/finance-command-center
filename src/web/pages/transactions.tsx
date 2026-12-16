@@ -48,30 +48,30 @@ function RowBadges({ row }: { row: TransactionRow }) {
   return (
     <>
       {row.pending ? (
-        <Badge tone="outline">
+        <Badge>
           <Clock aria-hidden />
           Pending
         </Badge>
       ) : null}
       {row.isSplitParent ? (
-        <Badge tone="neutral">
+        <Badge>
           <Scissors aria-hidden />
           Split
         </Badge>
       ) : null}
       {row.transferMatchId ? (
-        <Badge tone="info">
+        <Badge>
           <ArrowLeftRight aria-hidden />
           Transfer
         </Badge>
       ) : null}
       {row.unusual ? (
-        <Badge tone="warning">
+        <Badge>
           <Sparkles aria-hidden />
           Unusual
         </Badge>
       ) : null}
-      {row.irregularReviewPending ? <Badge tone="warning">Irregular · check</Badge> : row.irregular ? <Badge tone="neutral">Irregular</Badge> : null}
+      {row.irregularReviewPending ? <Badge>Irregular · check</Badge> : row.irregular ? <Badge>Irregular</Badge> : null}
     </>
   );
 }
@@ -215,7 +215,12 @@ export function TransactionsPage() {
         description={
           query.data ? (
             <span>
-              {query.data.totalCount.toLocaleString('en-US')} shown · net <Money cents={query.data.netCents} />
+              {query.data.totalCount.toLocaleString('en-US')} shown
+              {query.data.totalCount > 0 ? (
+                <>
+                  , net <Money cents={query.data.netCents} />
+                </>
+              ) : null}
               <span className="hidden md:inline"> · <kbd className="text-caption">/</kbd> search, <kbd className="text-caption">j</kbd>/<kbd className="text-caption">k</kbd> move, <kbd className="text-caption">c</kbd> category, <kbd className="text-caption">e</kbd> edit, <kbd className="text-caption">x</kbd> select</span>
             </span>
           ) : (
@@ -232,7 +237,7 @@ export function TransactionsPage() {
                 </Button>
               </DropdownTrigger>
               <DropdownContent>
-                {(views.data ?? []).length === 0 ? <p className="px-2 py-2 text-caption text-fg-3">No saved views yet.</p> : null}
+                {(views.data ?? []).length === 0 ? <p className="px-2 py-2 text-caption text-fg-2">No saved views yet.</p> : null}
                 {(views.data ?? []).map((view) => (
                   <DropdownItem key={view.id} onSelect={() => updateFilters(view.filters)}>
                     {view.name}
@@ -257,10 +262,10 @@ export function TransactionsPage() {
           </>
         }
       />
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border p-4">
+      <Card>
+        <div className="flex flex-wrap items-center gap-2 pb-4">
           <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" aria-hidden />
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-2" aria-hidden />
             <Input ref={searchRef} value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search merchant, notes, tags or amount" className="pl-8" aria-label="Search transactions" />
           </div>
           <Button size="md" variant={showFilters || activeFilterCount > 0 ? 'secondary' : 'ghost'} onClick={() => setShowFilters((s) => !s)} aria-expanded={showFilters}>
@@ -288,7 +293,7 @@ export function TransactionsPage() {
           ) : null}
         </div>
         {filters.irregularReviewOnly ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
             <p className="text-body text-fg-2">Irregular-income flags to check. Open each one to keep the flag or mark it as regular income.</p>
             <Button variant="ghost" size="md" onClick={() => updateFilters({ irregularReviewOnly: false })}>
               <X aria-hidden />
@@ -297,7 +302,7 @@ export function TransactionsPage() {
           </div>
         ) : null}
         {showFilters ? (
-          <div className="grid grid-cols-1 gap-4 border-b border-border p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="From" htmlFor="f-from">
               <Input id="f-from" type="date" value={filters.from ?? ''} onChange={(e) => updateFilters({ from: (e.target.value || null) as TransactionFilters['from'] })} />
             </Field>
@@ -331,9 +336,9 @@ export function TransactionsPage() {
           </div>
         ) : null}
         {selectedIds.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-accent-soft px-4 py-2" role="region" aria-label="Bulk actions">
+          <div className="flex flex-wrap items-center -mx-3 gap-2 bg-water px-3 py-2" role="region" aria-label="Bulk actions">
             <span className="text-body font-medium text-fg">
-              {selectedIds.length} selected · net <Money cents={selectedNet} />
+              {selectedIds.length} selected, net <Money cents={selectedNet} />
             </span>
             <div className="w-56">
               <Select value={undefined} placeholder="Set category…" onValueChange={(v) => bulk.mutate({ ids: selectedIds, categoryId: v === 'uncategorized' ? null : v })} options={categoryOptions(categories, { includeUncategorized: true })} ariaLabel="Set category for selected" />
@@ -344,7 +349,7 @@ export function TransactionsPage() {
                 Match as transfer
               </Button>
             </Tooltip>
-            <Button size="sm" variant="ghost" onClick={() => setRowSelection({})}>
+            <Button size="sm" onClick={() => setRowSelection({})}>
               Clear
             </Button>
           </div>
@@ -376,9 +381,9 @@ export function TransactionsPage() {
             }
           />
         ) : (
-          <div role="table" aria-label="Transactions" aria-rowcount={rows.length}>
+          <div role="table" aria-label="Transactions" aria-rowcount={rows.length} className="-mx-3">
             <div role="rowgroup" className="hidden md:block">
-              <div role="row" className={cn('grid items-center gap-3 border-b border-border px-4 py-2 text-caption font-medium text-fg-3', GRID)}>
+              <div role="row" className={cn('grid items-center gap-3 px-3 py-2 text-caption font-medium text-fg-2', GRID)}>
                 <div role="columnheader">
                   <Checkbox
                     checked={table.getIsAllRowsSelected() ? true : selectedIds.length > 0 ? 'indeterminate' : false}
@@ -413,11 +418,13 @@ export function TransactionsPage() {
                       onClick={() => setActiveIndex(item.index)}
                       onDoubleClick={() => setDetailId(row.id)}
                       className={cn(
-                        'absolute inset-x-0 border-b border-border px-4 transition-ui',
+                        // Rows are virtualized, so the alternate tint follows the index; nth-child would flicker.
+                        'absolute inset-x-0 px-3 transition-ui hover:bg-water hover:[&_.text-fg-2]:text-fg',
                         'flex flex-col justify-center gap-1 md:grid md:items-center md:gap-3',
                         GRID_MD,
-                        isActive ? 'bg-hover' : 'hover:bg-hover',
-                        rowSelection[row.id] && 'bg-accent-soft',
+                        item.index % 2 === 1 && 'bg-hover',
+                        (isActive || rowSelection[row.id]) && 'bg-water [&_.text-fg-2]:text-fg',
+                        rowSelection[row.id] && 'shadow-[inset_3px_0_0_var(--accent)]',
                       )}
                       style={{ top: 0, height: item.size, transform: `translateY(${item.start}px)` }}
                     >
@@ -436,17 +443,17 @@ export function TransactionsPage() {
                               <RowBadges row={row} />
                             </span>
                           </span>
-                          <span className="block truncate text-caption text-fg-3 md:hidden">
+                          <span className="block truncate text-caption text-fg-2 md:hidden">
                             {formatShortDate(row.date)} · {category?.name ?? (row.isSplitParent ? 'Split' : 'Uncategorized')} · {row.accountLabel}
                           </span>
                         </button>
                         <span className="text-body md:hidden">
-                          <Money cents={row.amountCents} className={row.amountCents > 0 ? 'text-positive' : ''} tone="plain" />
+                          <Money cents={row.amountCents} />
                         </span>
                       </div>
                       <div role="cell" className="hidden min-w-0 md:block">
                         {row.isSplitParent ? (
-                          <span className="text-body text-fg-3">See split parts</span>
+                          <span className="text-body text-fg-2">See split parts</span>
                         ) : (
                           <Select
                             value={row.categoryId ?? 'uncategorized'}
@@ -455,7 +462,7 @@ export function TransactionsPage() {
                             ariaLabel={`Category for ${row.merchantName}`}
                             open={editingCategoryId === row.id}
                             onOpenChange={(open) => setEditingCategoryId(open ? row.id : null)}
-                            triggerClassName="h-8 border-transparent bg-transparent px-2 hover:border-border"
+                            triggerClassName="h-8 border-transparent bg-transparent px-2 hover:border-border-strong"
                             returnFocus={false}
                           />
                         )}
@@ -464,7 +471,7 @@ export function TransactionsPage() {
                         {row.accountLabel}
                       </div>
                       <div role="cell" className="hidden text-right text-body md:block">
-                        <Money cents={row.amountCents} tone="plain" className={cn(row.amountCents > 0 && 'text-positive', row.pending && 'text-fg-2')} />
+                        <Money cents={row.amountCents} className={cn(row.pending && 'text-fg-2')} />
                       </div>
                     </div>
                   );
@@ -519,19 +526,19 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
     <Sheet open={row !== null} onOpenChange={(open) => !open && onClose()} title={row.merchantName} description={`${formatShortDate(row.date)} · ${row.accountLabel}`}>
       <div className="flex flex-col gap-6">
         <div className="flex items-baseline justify-between">
-          <Money cents={row.amountCents} tone="plain" className={cn('text-section font-semibold', row.amountCents > 0 && 'text-positive')} />
+          <Money cents={row.amountCents} className="text-section font-semibold" />
           <div className="flex flex-wrap justify-end gap-1">
             <RowBadges row={row} />
           </div>
         </div>
-        <p className="text-caption text-fg-3">Bank description: {row.description}</p>
+        <p className="text-caption text-fg-2">Bank description: {row.description}</p>
         {row.isSplitParent ? null : (
           <Field label="Category" htmlFor="sheet-category">
             <Select id="sheet-category" value={row.categoryId ?? 'uncategorized'} onValueChange={(v) => patch.mutate({ categoryId: v === 'uncategorized' ? null : v })} options={[{ value: 'uncategorized', label: 'Uncategorized' }, ...categoryOptionsList]} />
           </Field>
         )}
         {row.irregularReviewPending ? (
-          <p className="text-caption text-fg-3">Flagged irregular before the app recorded who set a flag, so it may have been set automatically. Irregular deposits are left out of typical income and payday detection.</p>
+          <p className="text-caption text-fg-2">Flagged irregular before the app recorded who set a flag, so it may have been set automatically. Irregular deposits are left out of typical income and payday detection.</p>
         ) : null}
         <form
           className="flex flex-col gap-4"
@@ -572,15 +579,15 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
         </form>
 
         {matched.length > 0 ? (
-          <section className="flex flex-col gap-2 border-t border-border pt-4">
+          <section className="flex flex-col gap-2 pt-4">
             <h3 className="text-body font-semibold text-fg">Matched transfer</h3>
-            <p className="text-caption text-fg-3">Transfers between your own accounts are never income or spending.</p>
+            <p className="text-caption text-fg-2">Transfers between your own accounts are never income or spending.</p>
             {matched.map((m) => (
               <div key={m.id} className="flex items-center justify-between text-body">
                 <span className="text-fg-2">
                   {formatShortDate(m.date)} · {m.accountLabel}
                 </span>
-                <Money cents={m.amountCents} tone="plain" />
+                <Money cents={m.amountCents} />
               </div>
             ))}
             <div className="flex justify-end">
@@ -592,7 +599,7 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
         ) : null}
 
         {!row.isSplitParent && row.parentId === null && !row.transferMatchId ? (
-          <section className="flex flex-col gap-3 border-t border-border pt-4">
+          <section className="flex flex-col gap-3 pt-4">
             <h3 className="text-body font-semibold text-fg">Always categorize this merchant</h3>
             <div className="flex gap-2">
               <div className="flex-1">
@@ -602,12 +609,12 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
                 Create rule
               </Button>
             </div>
-            <p className="text-caption text-fg-3">Applies to “{row.merchantName}” now and on every future sync. Your manual edits are never overwritten.</p>
+            <p className="text-caption text-fg-2">Applies to “{row.merchantName}” now and on every future sync. Your manual edits are never overwritten.</p>
           </section>
         ) : null}
 
         {row.parentId === null && !row.transferMatchId ? (
-          <section className="flex flex-col gap-3 border-t border-border pt-4">
+          <section className="flex flex-col gap-3 pt-4">
             <div className="flex items-center justify-between">
               <h3 className="text-body font-semibold text-fg">Split</h3>
               {row.isSplitParent ? (
@@ -632,7 +639,7 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
             {children.map((child) => (
               <div key={child.id} className="flex items-center justify-between gap-2 text-body">
                 <CategoryChip categoryId={child.categoryId} />
-                <Money cents={child.amountCents} tone="plain" />
+                <Money cents={child.amountCents} />
               </div>
             ))}
             {parts.length > 0 ? (
@@ -656,7 +663,7 @@ function TransactionSheet({ row, allRows, onClose, categoryOptionsList }: { row:
                   <Button type="button" size="sm" variant="ghost" onClick={() => setParts((p) => [...p, { amount: '0.00', categoryId: '', notes: '' }])}>
                     Add part
                   </Button>
-                  <span className={cn('tabular', remaining !== null && remaining !== 0 ? 'text-warning' : 'text-fg-2')}>{remaining === null ? 'Check the amounts' : remaining === 0 ? 'Parts add up exactly' : `${formatMoney(remaining)} left to assign`}</span>
+                  <span className={cn('tabular', remaining !== null && remaining !== 0 ? 'text-flag' : 'text-fg-2')}>{remaining === null ? 'Check the amounts' : remaining === 0 ? 'Parts add up exactly' : `${formatMoney(remaining)} left to assign`}</span>
                 </div>
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="ghost" onClick={() => setParts([])}>

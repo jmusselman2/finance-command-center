@@ -39,11 +39,11 @@ function AccountRow({ account }: { account: SnapshotAccountPreview }) {
     account.holdingsReplaced ? 'Holdings replaced' : null,
   ].filter((note) => note !== null);
   return (
-    <tr className="border-t border-border align-top">
+    <tr className="align-top">
       <td className="py-2 pr-2">
         <p className="flex flex-wrap items-center gap-2 text-fg">
           {account.accountLabel ?? account.fileLabel}
-          {balance ? <Badge tone={balance.status === 'changed' ? 'positive' : 'neutral'}>{STATUS_LABELS[balance.status]}</Badge> : <Badge tone="warning">Skipped</Badge>}
+          {balance ? <Badge>{STATUS_LABELS[balance.status]}</Badge> : <Badge>Skipped</Badge>}
         </p>
         {notes.map((note) => (
           <p key={note} className="text-caption text-fg-2">
@@ -51,8 +51,8 @@ function AccountRow({ account }: { account: SnapshotAccountPreview }) {
           </p>
         ))}
       </td>
-      <td className="py-2 pr-2 text-right">{!balance ? null : balance.beforeCents === null ? <UnknownValue reason="No balance is recorded in the app." /> : <Money cents={balance.beforeCents} tone="plain" />}</td>
-      <td className="py-2 text-right">{!balance ? null : balance.afterCents === null ? <UnknownValue reason="The file doesn’t give a balance." /> : <Money cents={balance.afterCents} tone="plain" />}</td>
+      <td className="py-2 pr-2 text-right">{!balance ? null : balance.beforeCents === null ? <UnknownValue reason="No balance is recorded in the app." /> : <Money cents={balance.beforeCents} />}</td>
+      <td className="py-2 text-right">{!balance ? null : balance.afterCents === null ? <UnknownValue reason="The file doesn’t give a balance." /> : <Money cents={balance.afterCents} />}</td>
     </tr>
   );
 }
@@ -72,7 +72,7 @@ function PreviewBody({ preview }: { preview: SnapshotPreview }) {
   return (
     <div className="flex flex-col gap-6">
       {preview.older || preview.warnings.length > 0 ? (
-        <ul className="flex flex-col gap-2 rounded-md border border-border bg-warning-soft p-3 text-body text-fg">
+        <ul className="flex flex-col gap-2 bg-hover p-3 text-body text-fg">
           {preview.older ? <li>You’ve already imported a newer file, so this one only adds missing transactions and balance history.</li> : null}
           {preview.warnings.map((warning) => (
             <li key={warning}>{warning}</li>
@@ -88,7 +88,7 @@ function PreviewBody({ preview }: { preview: SnapshotPreview }) {
         ))}
       </dl>
       <Section title="Accounts">
-        <table className="w-full text-body">
+        <table className="table-bands w-full text-body">
           <caption className="sr-only">Accounts in this file</caption>
           <thead className="sticky top-0 bg-surface">
             <tr className="text-caption text-fg-2">
@@ -108,10 +108,10 @@ function PreviewBody({ preview }: { preview: SnapshotPreview }) {
         <Section title="Category updates">
           <ul className="text-body">
             {preview.categoryChanges.map((change) => (
-              <li key={change.transactionId} className="flex flex-wrap items-center gap-2 border-t border-border py-2">
+              <li key={change.transactionId} className="flex flex-wrap items-center gap-2 p-2 even:bg-hover">
                 <span className="tabular text-fg-2">{formatShortDate(change.date)}</span>
                 <span className="text-fg">{change.description}</span>
-                <Money cents={change.amountCents} tone="plain" />
+                <Money cents={change.amountCents} />
                 <span className="ml-auto flex items-center gap-2">
                   {change.beforeCategoryId ? <CategoryChip categoryId={change.beforeCategoryId} /> : <span className="text-fg-2">Uncategorized</span>}
                   <span aria-hidden>→</span>
@@ -125,7 +125,7 @@ function PreviewBody({ preview }: { preview: SnapshotPreview }) {
       ) : null}
       {preview.newTransactions.length > 0 ? (
         <Section title="New transactions">
-          <table className="w-full text-body">
+          <table className="table-bands w-full text-body">
             <caption className="sr-only">New transactions in this file</caption>
             <thead className="sticky top-0 bg-surface">
               <tr className="text-caption text-fg-2">
@@ -137,14 +137,14 @@ function PreviewBody({ preview }: { preview: SnapshotPreview }) {
             </thead>
             <tbody>
               {preview.newTransactions.map((row) => (
-                <tr key={row.key} className="border-t border-border align-top">
+                <tr key={row.key} className="align-top">
                   <td className="py-2 pr-2 tabular whitespace-nowrap text-fg-2">{formatShortDate(row.date)}</td>
                   <td className="py-2 pr-2">
                     <p className="text-fg">{row.description}</p>
                     <p className="text-caption text-fg-2">{row.accountLabel}</p>
                   </td>
                   <td className="py-2 pr-2">{row.categoryId ? <CategoryChip categoryId={row.categoryId} /> : <span className="text-fg-2">Uncategorized</span>}</td>
-                  <td className="py-2 text-right"><Money cents={row.amountCents} tone="plain" className={row.amountCents > 0 ? 'text-positive' : ''} /></td>
+                  <td className="py-2 text-right"><Money cents={row.amountCents} /></td>
                 </tr>
               ))}
             </tbody>

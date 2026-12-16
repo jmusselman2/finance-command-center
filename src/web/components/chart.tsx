@@ -33,7 +33,7 @@ export interface TooltipRow {
 /** The one tooltip used by every chart. */
 export function ChartTooltipBox({ title, rows, footer }: { title: ReactNode; rows: readonly TooltipRow[]; footer?: ReactNode }) {
   return (
-    <div className="min-w-48 rounded-md border border-border bg-raised px-3 py-2 shadow-pop">
+    <div className="min-w-48 rounded-sm border border-border-strong bg-raised px-3 py-2 shadow-pop">
       <p className="text-caption font-medium text-fg-2">{title}</p>
       <div className="mt-2 flex flex-col gap-1">
         {rows.map((row) => (
@@ -46,7 +46,7 @@ export function ChartTooltipBox({ title, rows, footer }: { title: ReactNode; row
           </div>
         ))}
       </div>
-      {footer ? <div className="mt-2 border-t border-border pt-2 text-caption text-fg-3">{footer}</div> : null}
+      {footer ? <div className="mt-2 text-caption text-fg-2">{footer}</div> : null}
     </div>
   );
 }
@@ -56,7 +56,7 @@ export function Legend({ items }: { items: ReadonlyArray<{ label: string; color:
     <ul className="flex flex-wrap items-center gap-4 text-caption text-fg-2">
       {items.map((item) => (
         <li key={item.label} className="flex items-center gap-2">
-          {item.shape === 'line' ? <span className="inline-block h-0.5 w-4 rounded-full" style={{ backgroundColor: item.color }} aria-hidden /> : <span className="inline-block size-2 rounded-full" style={{ backgroundColor: item.color }} aria-hidden />}
+          {item.shape === 'line' ? <span className="inline-block h-0.5 w-4" style={{ backgroundColor: item.color }} aria-hidden /> : <span className="inline-block size-2 rounded-full" style={{ backgroundColor: item.color }} aria-hidden />}
           {item.label}
         </li>
       ))}

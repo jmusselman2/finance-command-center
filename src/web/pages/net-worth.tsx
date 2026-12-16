@@ -4,8 +4,9 @@ import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip 
 import { formatLongDate, formatMonthShort, formatShortDate, fromDayNumber, monthKey, toDayNumber, type CalendarDate } from '@shared/dates/calendar';
 import { negCents, cents } from '@shared/money/cents';
 import type { NetWorthResponse } from '@shared/schemas/api';
+import type { Total } from '@shared/schemas/primitives';
 import { axisMoney, ChartTooltipBox, Legend } from '../components/chart';
-import { FigureValue, Money, TotalNote } from '../components/money';
+import { FigureValue, Money, TotalNote, TotalValue, UnknownValue } from '../components/money';
 import { PageHeader } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Card, CardBody, CardHeader } from '../components/ui/card';
@@ -85,17 +86,28 @@ function Chart({ data }: { data: NetWorthResponse }) {
         </ResponsiveContainer>
       </div>
       {untracked ? <p className="mt-2 text-caption text-fg-2">Some accounts were added later. Part of the rise or fall is accounts being added, not money gained or lost.</p> : null}
-      {data.mode === 'gross' ? <p className="mt-2 text-caption text-fg-3">History is shown net of margin; holdings history isn’t stored. Net worth is identical in both views.</p> : null}
+      {data.mode === 'gross' ? <p className="mt-2 text-caption text-fg-2">History is shown net of margin; holdings history isn’t stored. Net worth is identical in both views.</p> : null}
     </div>
   );
 }
 
-function ChangeCell({ value, side, end }: { value: NetWorthResponse['rows'][number]['change1m']; side: 'asset' | 'liability'; end: CalendarDate | null }) {
-  if (value === null) return <span className="text-fg-3">—</span>;
-  const good = side === 'asset' ? value > 0 : value < 0;
+/** Assets minus liabilities, with everything either side left out or had doubts about. */
+function netTotal(data: NetWorthResponse): Total {
+  const { assets, liabilities } = data;
+  return {
+    cents: data.net,
+    unknownCount: assets.unknownCount + liabilities.unknownCount,
+    staleCount: assets.staleCount + liabilities.staleCount,
+    inferredCount: assets.inferredCount + liabilities.inferredCount,
+    unknownLabels: [...assets.unknownLabels, ...liabilities.unknownLabels],
+  };
+}
+
+function ChangeCell({ value, end }: { value: NetWorthResponse['rows'][number]['change1m']; end: CalendarDate | null }) {
+  if (value === null) return <span className="text-fg-2">—</span>;
   return (
     <span>
-      <Money cents={value} signed tone="plain" className={value === 0 ? 'text-fg-3' : good ? 'text-positive' : 'text-negative'} />
+      <Money cents={value} signed className={value === 0 ? 'text-fg-2' : 'text-fg'} />
       {end ? <span className="block text-caption whitespace-nowrap text-fg-2">to {formatShortDate(end)}</span> : null}
     </span>
   );
@@ -123,17 +135,20 @@ export function NetWorthPage() {
           <EmptyState icon={Scale} title="No balances yet" body="Link accounts or enter manual balances to build your net worth." />
         </Card>
       ) : (
-        <div className="flex flex-col gap-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="flex flex-col gap-12">
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
             {[
-              { label: 'Tracked net worth', value: data.net, total: null },
-              { label: 'Assets', value: data.assets.cents, total: data.assets },
-              { label: 'Liabilities', value: data.liabilities.cents, total: data.liabilities },
+              { label: 'Tracked net worth', total: netTotal(data) },
+              { label: 'Assets', total: data.assets },
+              { label: 'Liabilities', total: data.liabilities },
             ].map((tile) => (
-              <Card key={tile.label} className="p-6">
+              <Card key={tile.label}>
                 <p className="text-body text-fg-2">{tile.label}</p>
-                <Money cents={tile.value} className="mt-2 block text-kpi font-semibold" />
-                <div className="mt-1 min-h-4">{tile.total ? <TotalNote total={tile.total} /> : <span className="text-caption text-fg-3">{data.assets.unknownCount + data.liabilities.unknownCount > 0 ? `excludes ${data.assets.unknownCount + data.liabilities.unknownCount} unknowns` : 'All balances known'}</span>}</div>
+                <p className="mt-2 text-kpi font-semibold"><TotalValue total={tile.total} /></p>
+                <div className="mt-1 min-h-4">
+                  {tile.label === 'Tracked net worth' && tile.total.unknownCount === 0 ? <span className="mr-2 text-caption text-fg-2">All balances known</span> : null}
+                  <TotalNote total={tile.total} />
+                </div>
               </Card>
             ))}
           </div>
@@ -143,11 +158,11 @@ export function NetWorthPage() {
           </Card>
           <Card>
             <CardHeader title="By account" description={mode === 'gross' ? 'Gross view: brokerage holdings shown gross with margin as a separate liability.' : 'Net view: margin is inside brokerage equity.'} />
-            <CardBody className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-body">
+            <CardBody className="-mx-3 overflow-x-auto">
+              <table className="table-bands w-full min-w-[760px] text-body">
                 <caption className="sr-only">Balances by account</caption>
                 <thead>
-                  <tr className="text-caption text-fg-3">
+                  <tr className="text-caption text-fg-2">
                     <th scope="col" className="py-2 text-left font-medium">Account</th>
                     <th scope="col" className="py-2 text-left font-medium">Type</th>
                     <th scope="col" className="py-2 text-right font-medium">Balance</th>
@@ -159,20 +174,20 @@ export function NetWorthPage() {
                 {(['asset', 'liability'] as const).map((side) => (
                   <tbody key={side}>
                     <tr>
-                      <th scope="rowgroup" colSpan={6} className="pt-4 pb-2 text-left text-caption font-medium text-fg-3">
+                      <th scope="rowgroup" colSpan={6} className="pt-4 pb-2 text-left text-caption font-medium text-fg-2">
                         {side === 'asset' ? 'Assets' : 'Liabilities (amount owed)'}
                       </th>
                     </tr>
                     {data.rows
                       .filter((r) => r.side === side)
                       .map((row) => (
-                        <tr key={`${row.accountId}-${row.isMarginLine ? 'm' : 'a'}`} className="border-t border-border">
+                        <tr key={`${row.accountId}-${row.isMarginLine ? 'm' : 'a'}`}>
                           <td className="py-2 pr-4 text-fg">{row.label}</td>
                           <td className="py-2 text-fg-2">{GROUP_LABEL[row.group] ?? row.group}</td>
-                          <td className="py-2 text-right"><FigureValue figure={row.figure} tone="plain" /></td>
-                          <td className="py-2 text-right"><ChangeCell value={row.change1m} side={side} end={row.changesEnd} /></td>
-                          <td className="py-2 text-right"><ChangeCell value={row.change3m} side={side} end={row.changesEnd} /></td>
-                          <td className="py-2 text-right"><ChangeCell value={row.change1y} side={side} end={row.changesEnd} /></td>
+                          <td className="py-2 text-right"><FigureValue figure={row.figure} /></td>
+                          <td className="py-2 text-right"><ChangeCell value={row.change1m} end={row.changesEnd} /></td>
+                          <td className="py-2 text-right"><ChangeCell value={row.change3m} end={row.changesEnd} /></td>
+                          <td className="py-2 text-right"><ChangeCell value={row.change1y} end={row.changesEnd} /></td>
                         </tr>
                       ))}
                   </tbody>
@@ -185,16 +200,16 @@ export function NetWorthPage() {
               <CardHeader title="Not in the total" description="Visible so nothing is silently dropped." />
               <CardBody className="flex flex-col gap-2">
                 {data.unvalued.map((u) => (
-                  <div key={u.accountId} className="flex items-start justify-between gap-4 border-t border-border py-2 text-body first:border-t-0">
+                  <div key={u.accountId} className="flex items-start justify-between gap-4 py-2 text-body">
                     <div>
                       <p className="text-fg">{u.label}</p>
-                      <p className="text-caption text-fg-3">{u.reason}</p>
+                      <p className="text-caption text-fg-2">{u.reason}</p>
                     </div>
-                    <span className="text-fg-2">{u.side === 'asset' ? 'Unknown value' : 'Unknown balance'}</span>
+                    <span className="shrink-0 text-caption"><UnknownValue reason={u.reason} /> {u.side === 'asset' ? 'value' : 'balance'}</span>
                   </div>
                 ))}
                 {data.excluded.map((x) => (
-                  <div key={x.accountId} className="flex items-start justify-between gap-4 border-t border-border py-2 text-body">
+                  <div key={x.accountId} className="flex items-start justify-between gap-4 py-2 text-body">
                     <p className="text-fg">{x.label}</p>
                     <span className="text-fg-2">{x.reason}</span>
                   </div>

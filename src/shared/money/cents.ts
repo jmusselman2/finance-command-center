@@ -147,11 +147,6 @@ export function periodsToCover(total: Cents, perPeriod: Cents): number | null {
   return Math.ceil(total / perPeriod);
 }
 
-/** Animation only: a fraction (0–1) of an amount, rounded to the cent. Never use for accounting. */
-export function interpolateCentsForDisplay(target: Cents, fraction: number): Cents {
-  return cents(Math.round(target * Math.max(0, Math.min(1, fraction))));
-}
-
 export function compareCents(a: Cents, b: Cents): -1 | 0 | 1 {
   if (a < b) return -1;
   if (a > b) return 1;

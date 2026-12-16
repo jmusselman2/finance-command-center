@@ -3,11 +3,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from 'recharts';
 import { formatLongDate, formatMonthKey, formatMonthKeyLong, formatShortDate } from '@shared/dates/calendar';
+import { certaintyFromInputs } from '@shared/domain/certainty';
 import { centsToDecimalString, cents, formatMoney, parseMoney, tryParseMoney, type Cents } from '@shared/money/cents';
 import { formatRate, parseRate } from '@shared/money/rates';
 import type { AmortizationDto, DebtCard, DebtResponse, PayoffResponse, PromoTrackerDto } from '@shared/schemas/api';
 import { axisMoney, axisMonth, ChartTooltipBox, Legend } from '../components/chart';
-import { FigureValue, Money, RateValue, TotalNote, UnknownValue } from '../components/money';
+import { CertainMoney, FigureValue, Money, RateValue, TotalNote, TotalValue, UnknownValue } from '../components/money';
 import { PageHeader, StatRow } from '../components/page';
 import { EmptyState, ErrorState, PageSkeleton } from '../components/states';
 import { Badge } from '../components/ui/badge';
@@ -18,12 +19,12 @@ import { Field, Input } from '../components/ui/input';
 import { api, useApi } from '../lib/api';
 import { cn } from '../lib/cn';
 
-const STATUS: Record<PromoTrackerDto['status'], { label: string; tone: 'positive' | 'warning' | 'negative' | 'neutral' }> = {
-  on_track: { label: 'On track', tone: 'positive' },
-  at_risk: { label: 'At risk', tone: 'warning' },
-  will_miss: { label: 'Will miss', tone: 'negative' },
-  expired: { label: 'Expired', tone: 'negative' },
-  paid_off: { label: 'Paid off', tone: 'positive' },
+const STATUS: Record<PromoTrackerDto['status'], { label: string; tone: 'neutral' | 'flag'; alert?: boolean }> = {
+  on_track: { label: 'On track', tone: 'neutral' },
+  at_risk: { label: 'At risk', tone: 'neutral', alert: true },
+  will_miss: { label: 'Will miss', tone: 'flag', alert: true },
+  expired: { label: 'Expired', tone: 'flag', alert: true },
+  paid_off: { label: 'Paid off', tone: 'neutral' },
   insufficient_history: { label: 'Not enough history', tone: 'neutral' },
   unknown: { label: 'Needs data', tone: 'neutral' },
 };
@@ -33,26 +34,26 @@ const DEBT_COLORS = ['var(--cat-0)', 'var(--cat-3)', 'var(--cat-4)', 'var(--cat-
 function PromoTracker({ promo }: { promo: PromoTrackerDto }) {
   const status = STATUS[promo.status];
   return (
-    <Card className="overflow-hidden" id="promo">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-6 py-4">
+    <Card id="promo">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-caption font-medium text-fg-3">Promotional balance · {formatRate(promo.rate)} {promo.kind === 'balance_transfer' ? 'balance transfer' : 'purchase promo'}</p>
+          <p className="text-caption font-medium text-fg-2">Promotional balance, {formatRate(promo.rate)} {promo.kind === 'balance_transfer' ? 'balance transfer' : 'purchase promo'}</p>
           <h2 className="mt-1 text-section font-semibold text-fg">{promo.accountLabel}</h2>
         </div>
         <Badge tone={status.tone} className="h-7 px-3 text-body">
-          {status.tone === 'negative' || status.tone === 'warning' ? <AlertTriangle aria-hidden /> : null}
+          {status.alert ? <AlertTriangle aria-hidden /> : null}
           {status.label}
-          {promo.shortfall > 0 && promo.status !== 'unknown' ? ` · short ${formatMoney(promo.shortfall)}` : ''}
+          {promo.shortfall > 0 && promo.status !== 'unknown' ? `, short ${formatMoney(promo.shortfall)}` : ''}
         </Badge>
       </div>
-      <div className="grid grid-cols-1 gap-6 p-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-8 py-6 lg:grid-cols-12">
         <div className="flex flex-col gap-2 lg:col-span-4">
           <p className="text-body text-fg-2">Required payment</p>
           {promo.requiredPayment === null ? (
             <UnknownValue reason={promo.status === 'unknown' ? (promo.dueDayKnown ? 'The promo balance is unknown.' : 'Add the statement due day to count the payments left.') : 'No payments remain before the promo ends.'} className="text-kpi font-semibold" />
           ) : (
             <p className="text-kpi font-semibold text-fg">
-              <Money cents={promo.requiredPayment} tone="plain" />
+              <CertainMoney cents={promo.requiredPayment} certainty={promo.dueDayInferred && certaintyFromInputs(promo.remaining) === 'worked_out' ? 'inferred' : certaintyFromInputs(promo.remaining)} detail="Remaining promo balance divided by the payments left, rounded up." />
               <span className="text-emph font-normal text-fg-2"> /month</span>
             </p>
           )}
@@ -66,7 +67,7 @@ function PromoTracker({ promo }: { promo: PromoTrackerDto }) {
             )}
           </p>
           {promo.dueDayInferred ? (
-            <p className="flex items-center gap-1 text-caption text-warning">
+            <p className="flex items-center gap-1 text-caption text-fg-2">
               <Info className="size-3" aria-hidden />
               Due day is inferred. Confirm it on your statement.
             </p>
@@ -76,16 +77,16 @@ function PromoTracker({ promo }: { promo: PromoTrackerDto }) {
           <StatRow label="Expires" value={<span className="tabular">{formatLongDate(promo.expiresOn)}</span>} hint={promo.daysLeft >= 0 ? `${promo.daysLeft} days left` : `${-promo.daysLeft} days ago`} />
           <StatRow label="Remaining promo balance" value={<FigureValue figure={promo.remaining} />} hint={promo.remaining.provenance?.confidence === 'inferred' ? 'Estimated from the card balance' : undefined} />
           <StatRow label="Total card balance" value={<FigureValue figure={promo.totalCardBalance} />} hint={`Original ${formatMoney(promo.originalAmount)} + ${formatMoney(promo.fee)} fee`} />
-          <StatRow label="Recent average payment" value={promo.recentAveragePayment === null ? <UnknownValue reason={`Needs 2 fully covered months of this card’s transactions; has ${promo.historyMonths}.`} /> : <Money cents={promo.recentAveragePayment} tone="plain" />} hint={promo.recentAveragePayment === null ? 'Not enough history' : `Last ${promo.historyMonths} full months`} />
-          <StatRow label="Recent new purchases" value={promo.recentAveragePurchases === null ? <span className="text-fg-3">—</span> : <Money cents={promo.recentAveragePurchases} tone="plain" />} hint="Average per month on this card" />
-          <StatRow label="Effective paydown" value={promo.effectivePromoPaydown === null ? <span className="text-fg-3">—</span> : <Money cents={promo.effectivePromoPaydown} tone="plain" />} hint="Payment minus new purchases" />
-          <StatRow label="Projected at expiry" value={promo.projectedBalanceAtExpiry === null ? <span className="text-fg-3">—</span> : <Money cents={promo.projectedBalanceAtExpiry} tone="plain" className={promo.projectedBalanceAtExpiry > 0 ? 'text-negative' : 'text-positive'} />} hint="At the recent paydown pace" />
+          <StatRow label="Recent average payment" value={promo.recentAveragePayment === null ? <UnknownValue reason={`Needs 2 fully covered months of this card’s transactions; has ${promo.historyMonths}.`} /> : <Money cents={promo.recentAveragePayment} />} hint={promo.recentAveragePayment === null ? 'Not enough history' : `Last ${promo.historyMonths} full months`} />
+          <StatRow label="Recent new purchases" value={promo.recentAveragePurchases === null ? <span className="text-fg-2">—</span> : <Money cents={promo.recentAveragePurchases} />} hint="Average per month on this card" />
+          <StatRow label="Effective paydown" value={promo.effectivePromoPaydown === null ? <span className="text-fg-2">—</span> : <Money cents={promo.effectivePromoPaydown} />} hint="Payment minus new purchases" />
+          <StatRow label="Projected at expiry" value={promo.projectedBalanceAtExpiry === null ? <span className="text-fg-2">—</span> : <Money cents={promo.projectedBalanceAtExpiry} className={cn(promo.projectedBalanceAtExpiry > 0 && 'text-flag')} />} hint="At the recent paydown pace" />
           <StatRow label="APR after promo" value={<RateValue rate={promo.postPromoApr} />} />
         </dl>
       </div>
       {promo.hasNewPurchases ? (
-        <div className="flex gap-3 border-t border-border bg-warning-soft px-6 py-4 text-body text-fg" role="note">
-          <span className="flex h-5 items-center text-warning">
+        <div className="flex gap-3 bg-hover p-4 text-body text-fg" role="note">
+          <span className="flex h-5 items-center text-fg-2">
             <AlertTriangle className="size-4" aria-hidden />
           </span>
           <p>
@@ -100,31 +101,31 @@ function PromoTracker({ promo }: { promo: PromoTrackerDto }) {
 function DebtCardView({ card }: { card: DebtCard }) {
   const Icon = card.kind === 'loan' ? Landmark : CreditCard;
   return (
-    <Card className="flex flex-col p-6">
+    <Card className="flex flex-col">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-hover text-fg-2">
+          <span className="flex size-6 shrink-0 items-center justify-center text-fg-2">
             <Icon className="size-4" aria-hidden />
           </span>
           <div className="min-w-0">
             <p className="truncate text-body font-medium text-fg">{card.name}</p>
-            <p className="truncate text-caption text-fg-3">
+            <p className="truncate text-caption text-fg-2">
               {card.institutionName}
               {card.mask ? ` ••${card.mask}` : ''}
             </p>
           </div>
         </div>
-        {card.kind === 'margin' ? <Badge tone="info">Margin</Badge> : card.isPaidInFull ? <Badge tone="positive">Paid in full</Badge> : card.hasPromo ? <Badge tone="accent">Promo</Badge> : card.isPlaceholder ? <Badge tone="warning">Unconfirmed</Badge> : null}
+        {card.kind === 'margin' ? <Badge>Margin</Badge> : card.isPaidInFull ? <Badge>Paid in full</Badge> : card.hasPromo ? <Badge>Promo</Badge> : card.isPlaceholder ? <Badge>Unconfirmed</Badge> : null}
       </div>
       <div className="mt-4">
         <FigureValue figure={card.balance} badge="below" className="items-start text-section font-semibold" />
       </div>
       <dl className="mt-4 flex flex-col">
         <StatRow label={card.kind === 'margin' ? 'Margin rate' : 'APR'} value={<RateValue rate={card.apr} />} />
-        <StatRow label={card.payment.label === 'No fixed payment' ? 'Payment' : `Payment (${card.payment.label.toLowerCase()})`} value={card.payment.amount === null ? <span className="text-fg-3">{card.kind === 'margin' ? 'None' : 'Not set'}</span> : <Money cents={card.payment.amount} tone="plain" />} />
-        <StatRow label={card.dueLabel} value={card.dueDate ? <span className="tabular">{formatShortDate(card.dueDate)}</span> : <span className="text-fg-3">—</span>} />
-        <StatRow label="Payoff at this payment" value={card.payoffDate ? <span className="tabular">{card.payoffDate}</span> : <span className="text-fg-3">{card.payoffNote ?? '—'}</span>} />
-        {card.creditLimit !== null ? <StatRow label="Credit limit" value={<Money cents={card.creditLimit} tone="plain" />} /> : null}
+        <StatRow label={card.payment.label === 'No fixed payment' ? 'Payment' : `Payment (${card.payment.label.toLowerCase()})`} value={card.payment.amount === null ? <span className="text-fg-2">{card.kind === 'margin' ? 'None' : 'Not set'}</span> : <Money cents={card.payment.amount} />} />
+        <StatRow label={card.dueLabel} value={card.dueDate ? <span className="tabular">{formatShortDate(card.dueDate)}</span> : <span className="text-fg-2">—</span>} />
+        <StatRow label="Payoff at this payment" value={card.payoffDate ? <span className="tabular">{card.payoffDate}</span> : <span className="text-fg-2">{card.payoffNote ?? '—'}</span>} />
+        {card.creditLimit !== null ? <StatRow label="Credit limit" value={<Money cents={card.creditLimit} />} /> : null}
       </dl>
       {card.apr.status === 'conflict' || card.isPlaceholder || card.balance.status === 'unknown' ? (
         <div className="mt-4 flex justify-end">
@@ -175,7 +176,7 @@ function Planner({ data }: { data: DebtResponse }) {
     return <EmptyState icon={CalendarClock} title="Nothing to plan yet" body={omitted.length > 0 ? `Missing information for: ${omitted.map((x) => `${x.label} (${x.reason.replace(/\.$/u, '').toLowerCase()})`).join(', ')}.` : 'No carried balances with a known rate and payment. Paid-in-full cards and margin are excluded.'} />;
   }
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
       <div className="flex flex-col gap-6 lg:col-span-4">
         <SegmentedControl
           ariaLabel="Strategy"
@@ -187,7 +188,7 @@ function Planner({ data }: { data: DebtResponse }) {
             { value: 'custom', label: 'Custom' },
           ]}
         />
-        <p className="text-caption text-fg-3">
+        <p className="text-caption text-fg-2">
           {strategy === 'avalanche' ? 'Extra money goes to the highest current rate first.' : strategy === 'snowball' ? 'Extra money goes to the smallest balance first.' : 'Extra money follows your order below.'} Minimums from paid-off debts roll into the next one.
         </p>
         <Field label="Extra per month" htmlFor="extra" {...(tryParseMoney(extraText) === null ? { error: 'Enter an amount' } : {})}>
@@ -217,8 +218,8 @@ function Planner({ data }: { data: DebtResponse }) {
                 const debt = debts.find((d) => d.id === id);
                 if (!debt) return null;
                 return (
-                  <li key={id} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-body">
-                    <span className="w-4 text-fg-3 tabular">{index + 1}</span>
+                  <li key={id} className="flex items-center gap-2 bg-hover px-3 py-2 text-body">
+                    <span className="w-4 text-fg-2 tabular">{index + 1}</span>
                     <span className="flex-1 truncate">{debt.name}</span>
                     <Button variant="ghost" size="icon-sm" aria-label={`Move ${debt.name} up`} disabled={index === 0} onClick={() => setOrder((o) => { const n = [...o]; [n[index - 1], n[index]] = [n[index] ?? '', n[index - 1] ?? '']; return n; })}>
                       <ArrowUp aria-hidden />
@@ -232,7 +233,7 @@ function Planner({ data }: { data: DebtResponse }) {
             </ol>
           </div>
         ) : null}
-        <div className="flex flex-col gap-1 text-caption text-fg-3">
+        <div className="flex flex-col gap-1 text-caption text-fg-2">
           <p className="font-medium text-fg-2">Included</p>
           {debts.map((d) => (
             <p key={d.id}>
@@ -249,9 +250,9 @@ function Planner({ data }: { data: DebtResponse }) {
         </div>
       </div>
       <div className="flex flex-col gap-6 lg:col-span-8">
-        {error ? <p className="text-body text-negative">{error}</p> : null}
+        {error ? <p className="text-body text-flag">{error}</p> : null}
         {omitted.length > 0 ? (
-          <div className="rounded-md border border-border bg-warning-soft px-4 py-3 text-body text-fg" role="note">
+          <div className="bg-hover px-4 py-3 text-body text-fg" role="note">
             <p className="font-medium">These results leave out {omitted.length === 1 ? 'a debt' : `${omitted.length} debts`}, so they are not a debt-free date.</p>
             <ul className="mt-2 flex flex-col gap-1">
               {omitted.map((x) => (
@@ -270,7 +271,7 @@ function Planner({ data }: { data: DebtResponse }) {
           <table className="w-full min-w-[420px] text-body">
             <caption className="sr-only">Strategy comparison</caption>
             <thead>
-              <tr className="text-caption text-fg-3">
+              <tr className="text-caption text-fg-2">
                 <th scope="col" className="py-2 text-left font-medium">Strategy</th>
                 <th scope="col" className="py-2 text-right font-medium">Total interest</th>
                 <th scope="col" className="py-2 text-right font-medium">{omitted.length > 0 ? 'Included debts paid off' : 'Debt-free'}</th>
@@ -279,18 +280,18 @@ function Planner({ data }: { data: DebtResponse }) {
             </thead>
             <tbody>
               {(result?.results ?? []).map((r) => (
-                <tr key={r.strategy} className={cn('border-t border-border', r.strategy === strategy && 'bg-accent-soft')}>
+                <tr key={r.strategy} className={cn(r.strategy === strategy && 'bg-water')}>
                   <th scope="row" className="py-2 pl-2 text-left font-medium capitalize text-fg">{r.strategy}</th>
-                  <td className="py-2 text-right"><Money cents={r.totalInterest} tone="plain" /></td>
-                  <td className="py-2 text-right tabular">{r.neverPaysOff ? <span className="text-negative">Not within 50 years</span> : r.debtFreeMonth ? formatMonthKey(r.debtFreeMonth) : '—'}</td>
-                  <td className="py-2 pr-2 text-right"><Money cents={r.totalPaid} tone="plain" /></td>
+                  <td className="py-2 text-right"><Money cents={r.totalInterest} /></td>
+                  <td className="py-2 text-right tabular">{r.neverPaysOff ? <span className="text-flag">Not within 50 years</span> : r.debtFreeMonth ? formatMonthKey(r.debtFreeMonth) : '—'}</td>
+                  <td className="py-2 pr-2 text-right"><Money cents={r.totalPaid} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         <div>
-          <Legend items={debts.map((d, i) => ({ label: d.name, color: DEBT_COLORS[i % DEBT_COLORS.length] ?? 'var(--fg-3)' }))} />
+          <Legend items={debts.map((d, i) => ({ label: d.name, color: DEBT_COLORS[i % DEBT_COLORS.length] ?? 'var(--fg-2)' }))} />
           <div className="mt-4 h-[280px]" role="img" aria-label="Balances over time for the selected strategy">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartRows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
@@ -300,7 +301,7 @@ function Planner({ data }: { data: DebtResponse }) {
                 <ChartTooltip
                   content={({ active, payload, label }) =>
                     active && payload?.length ? (
-                      <ChartTooltipBox title={formatMonthKey(String(label))} rows={debts.map((d, i) => ({ label: d.name, value: Number((payload[0]?.payload as Record<string, number> | undefined)?.[d.id] ?? 0), color: DEBT_COLORS[i % DEBT_COLORS.length] ?? 'var(--fg-3)' }))} />
+                      <ChartTooltipBox title={formatMonthKey(String(label))} rows={debts.map((d, i) => ({ label: d.name, value: Number((payload[0]?.payload as Record<string, number> | undefined)?.[d.id] ?? 0), color: DEBT_COLORS[i % DEBT_COLORS.length] ?? 'var(--fg-2)' }))} />
                     ) : null
                   }
                 />
@@ -318,25 +319,25 @@ function Planner({ data }: { data: DebtResponse }) {
 
 function Amortization({ schedule }: { schedule: AmortizationDto }) {
   return (
-    <details className="group rounded-md border border-border">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-3">
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 bg-hover px-4 py-3">
         <div>
           <p className="text-body font-medium text-fg">{schedule.label}</p>
-          <p className="text-caption text-fg-3">
+          <p className="text-caption text-fg-2">
             {schedule.ok && schedule.payoffDate && schedule.totalInterest !== null
               ? `Paid off ${formatMonthKeyLong(schedule.payoffDate.slice(0, 7))} · ${formatMoney(schedule.totalInterest)} interest at ${schedule.rateUsed === null ? '—' : formatRate(schedule.rateUsed)}`
               : schedule.message}
           </p>
-          {schedule.rateNote ? <p className="text-caption text-warning">{schedule.rateNote}</p> : null}
+          {schedule.rateNote ? <p className="text-caption text-fg-2">{schedule.rateNote}</p> : null}
         </div>
-        <ChevronDown className="size-4 text-fg-3 transition-ui group-open:rotate-180" aria-hidden />
+        <ChevronDown className="size-4 text-fg-2 transition-ui group-open:rotate-180" aria-hidden />
       </summary>
       {schedule.ok ? (
-        <div className="max-h-[360px] overflow-auto border-t border-border">
-          <table className="w-full text-body">
+        <div className="max-h-[360px] overflow-auto">
+          <table className="table-bands w-full text-body">
             <caption className="sr-only">Amortization schedule for {schedule.label}</caption>
-            <thead className="sticky top-0 bg-surface">
-              <tr className="text-caption text-fg-3">
+            <thead className="sticky top-0 bg-bg">
+              <tr className="text-caption text-fg-2">
                 <th scope="col" className="px-4 py-2 text-left font-medium">#</th>
                 <th scope="col" className="px-4 py-2 text-left font-medium">Date</th>
                 <th scope="col" className="px-4 py-2 text-right font-medium">Payment</th>
@@ -347,13 +348,13 @@ function Amortization({ schedule }: { schedule: AmortizationDto }) {
             </thead>
             <tbody>
               {schedule.rows.map((row) => (
-                <tr key={row.number} className="border-t border-border">
-                  <td className="px-4 py-2 text-fg-3 tabular">{row.number}</td>
+                <tr key={row.number}>
+                  <td className="px-4 py-2 text-fg-2 tabular">{row.number}</td>
                   <td className="px-4 py-2 tabular">{formatShortDate(row.date)}, {row.date.slice(0, 4)}</td>
-                  <td className="px-4 py-2 text-right"><Money cents={row.payment} tone="plain" /></td>
-                  <td className="px-4 py-2 text-right"><Money cents={row.interest} tone="plain" /></td>
-                  <td className="px-4 py-2 text-right"><Money cents={row.principal} tone="plain" /></td>
-                  <td className="px-4 py-2 text-right"><Money cents={row.balance} tone="plain" /></td>
+                  <td className="px-4 py-2 text-right"><Money cents={row.payment} /></td>
+                  <td className="px-4 py-2 text-right"><Money cents={row.interest} /></td>
+                  <td className="px-4 py-2 text-right"><Money cents={row.principal} /></td>
+                  <td className="px-4 py-2 text-right"><Money cents={row.balance} /></td>
                 </tr>
               ))}
             </tbody>
@@ -375,10 +376,10 @@ export function DebtPage() {
       <PageHeader
         title="Debt"
         description={
-          total ? (
+          total && cards.length > 0 ? (
             <span className="flex flex-wrap items-center gap-2">
               <span>
-                Total owed <Money cents={total.cents} tone="plain" className="font-medium text-fg" />
+                Total owed <TotalValue total={total} className="font-medium text-fg" />
               </span>
               <TotalNote total={total} />
             </span>
@@ -409,14 +410,14 @@ export function DebtPage() {
           <EmptyState icon={CreditCard} title="No debts tracked" body="Cards and loans appear here when you link them or add them as manual accounts." action={<Button asChild variant="primary"><Link to="/accounts">Go to Accounts & Sync</Link></Button>} />
         </Card>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-12">
           {data.promos.map((promo) => (
             <PromoTracker key={promo.promoId} promo={promo} />
           ))}
           {view === 'gross' && data.totals.margin > 0 ? (
-            <p className="text-body text-fg-2">Gross view adds margin of <Money cents={data.totals.margin} tone="plain" /> as a debt line. Net worth does not change: margin is already inside brokerage equity.</p>
+            <p className="text-body text-fg-2">Gross view adds margin of <Money cents={data.totals.margin} /> as a debt line. Net worth does not change: margin is already inside brokerage equity.</p>
           ) : null}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-x-8 gap-y-12 md:grid-cols-2 xl:grid-cols-3">
             {cards.map((card) => (
               <DebtCardView key={`${card.accountId}-${card.kind}`} card={card} />
             ))}

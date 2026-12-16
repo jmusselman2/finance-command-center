@@ -122,7 +122,7 @@ export function sumFigures(items: ReadonlyArray<{ figure: Figure; label: string 
     }
     total = addCents(total, figure.cents);
     if (figure.status === 'stale') staleCount += 1;
-    if (figure.provenance?.confidence === 'inferred') inferredCount += 1;
+    if (figure.provenance?.confidence === 'inferred' || figure.provenance?.confidence === 'conditional') inferredCount += 1;
   }
   return { cents: total, unknownCount, staleCount, inferredCount, unknownLabels };
 }

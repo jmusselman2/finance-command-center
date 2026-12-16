@@ -166,6 +166,7 @@ const LONG_MONTH_NAMES = [
   'December',
 ] as const;
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const LONG_WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
 /** "Nov 19" */
 export function formatShortDate(date: CalendarDate): string {
@@ -182,6 +183,11 @@ export function formatLongDate(date: CalendarDate): string {
 /** "Mon, Nov 19" */
 export function formatWeekdayDate(date: CalendarDate): string {
   return `${WEEKDAY_NAMES[dayOfWeek(date)]}, ${formatShortDate(date)}`;
+}
+
+/** "Monday" */
+export function formatWeekdayLong(date: CalendarDate): string {
+  return LONG_WEEKDAY_NAMES[dayOfWeek(date)] ?? '';
 }
 
 /** "Nov 2026" */

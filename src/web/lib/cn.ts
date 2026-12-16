@@ -8,9 +8,9 @@ import { extendTailwindMerge } from 'tailwind-merge';
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      text: ['caption', 'body', 'emph', 'section', 'title', 'kpi'],
-      color: ['bg', 'surface', 'raised', 'hover', 'border', 'border-strong', 'fg', 'fg-2', 'fg-3', 'accent', 'accent-bg', 'accent-bg-hover', 'accent-fg', 'accent-soft', 'positive', 'positive-soft', 'negative', 'negative-soft', 'warning', 'warning-soft', 'info', 'info-soft', 'overlay'],
-      radius: ['sm', 'md', 'lg', 'full'],
+      text: ['caption', 'body', 'emph', 'section', 'title', 'kpi', 'hero'],
+      color: ['bg', 'surface', 'raised', 'hover', 'water', 'held', 'held-fg', 'flag', 'flag-soft', 'border-strong', 'fg', 'fg-2', 'accent', 'accent-bg', 'accent-bg-hover', 'accent-fg', 'overlay'],
+      radius: ['sm', 'full'],
     },
   },
 });

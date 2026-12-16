@@ -17,7 +17,7 @@ export function GivingPage() {
   const thisMonth = data?.months[data.months.length - 1];
   return (
     <>
-      <PageHeader title="Giving" description={data ? `${data.recipient} · ${formatMoney(data.monthlyCommitment)} each month, a fixed priority` : ' '} />
+      <PageHeader title="Giving" description={data ? (data.monthlyCommitment > 0 ? `${data.recipient}, ${formatMoney(data.monthlyCommitment)} each month, a fixed priority` : 'No monthly commitment set') : ' '} />
       {query.isPending ? (
         <PageSkeleton panels={2} />
       ) : query.isError || !data ? (
@@ -33,19 +33,19 @@ export function GivingPage() {
           <EmptyState icon={HandHeart} title="No giving recorded yet" body="Gifts categorized as Giving appear here once transactions arrive." />
         </Card>
       ) : (
-        <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Card className="p-6">
+        <div className="flex w-full max-w-[960px] flex-col gap-12">
+          <div className="grid grid-cols-1 gap-8 sm:grid-cols-3">
+            <Card>
               <p className="text-body text-fg-2">This month</p>
               <p className="mt-2 text-section font-semibold text-fg">
                 {{ complete: 'Given in full', partial: 'Partly given', not_yet: 'Not yet given', unknown: 'Unknown' }[data.thisMonthStatus]}
               </p>
-              <p className="mt-1 text-caption text-fg-3">
+              <p className="mt-1 text-caption text-fg-2">
                 {thisMonth?.primary == null ? (
                   thisMonth?.coverage.note
                 ) : (
                   <>
-                    <Money cents={thisMonth.primary} tone="plain" /> of <Money cents={data.monthlyCommitment} tone="plain" />
+                    <Money cents={thisMonth.primary} /> of <Money cents={data.monthlyCommitment} />
                     {thisMonth.coverage.note ? ` · ${thisMonth.coverage.note}` : ''}
                   </>
                 )}
@@ -53,32 +53,32 @@ export function GivingPage() {
             </Card>
             <Card className="p-6">
               <p className="text-body text-fg-2">{data.yearLabel}</p>
-              <KnownMoney cents={data.yearToDate} reason="No transactions cover this year." tone="plain" className="mt-2 block text-section font-semibold text-fg" />
-              <p className="mt-1 text-caption text-fg-3">
+              <KnownMoney cents={data.yearToDate} reason="No transactions cover this year." className="mt-2 block text-section font-semibold text-fg" />
+              <p className="mt-1 text-caption text-fg-2">
                 {data.compared === null ? (
                   'No fully covered month to compare with your commitment'
                 ) : data.yearLabel === 'Year to date' ? (
                   <>
-                    Commitment to date <Money cents={data.compared.committed} tone="plain" />
+                    Commitment to date <Money cents={data.compared.committed} />
                   </>
                 ) : (
                   <>
-                    Full months only ({data.compared.label}): <Money cents={data.compared.given} tone="plain" /> of <Money cents={data.compared.committed} tone="plain" /> committed
+                    Full months only ({data.compared.label}): <Money cents={data.compared.given} /> of <Money cents={data.compared.committed} /> committed
                   </>
                 )}
               </p>
             </Card>
-            <Card className="p-6">
+            <Card>
               <p className="text-body text-fg-2">Share of income</p>
               <p className="mt-2 text-section font-semibold text-fg tabular">{data.percentOfNet === null ? 'Unknown' : `${formatPercentFromBasisPoints(data.percentOfNet)} of net`}</p>
               {data.yearLabel === 'Year to date' ? null : <p className="text-caption text-fg-2">{data.yearLabel}</p>}
-              <p className="mt-1 text-caption text-fg-3">{data.grossIncomeKnown && data.percentOfGross !== null ? `${formatPercentFromBasisPoints(data.percentOfGross)} of gross` : 'Gross income not recorded, so % of gross is unknown'}</p>
+              <p className="mt-1 text-caption text-fg-2">{data.grossIncomeKnown && data.percentOfGross !== null ? `${formatPercentFromBasisPoints(data.percentOfGross)} of gross` : 'Gross income not recorded, so % of gross is unknown'}</p>
             </Card>
           </div>
           <Card>
             <CardHeader title="Monthly giving" description={['Against the monthly commitment.', monthGapNote(data.months)].filter((x) => x !== null).join(' ')} />
             <CardBody>
-              <Legend items={[{ label: data.recipient, color: 'var(--cat-9)' }, { label: 'Other giving', color: 'var(--cat-12)' }, { label: 'Commitment', color: 'var(--fg-3)', shape: 'line' }]} />
+              <Legend items={[{ label: data.recipient, color: 'var(--cat-9)' }, { label: 'Other giving', color: 'var(--cat-12)' }, { label: 'Commitment', color: 'var(--fg-2)', shape: 'line' }]} />
               <div className="mt-4 h-[240px]" role="img" aria-label="Monthly giving compared with the commitment">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.months} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
@@ -100,9 +100,9 @@ export function GivingPage() {
                         ) : null
                       }
                     />
-                    <ReferenceLine y={data.monthlyCommitment} stroke="var(--fg-3)" strokeDasharray="4 4" />
+                    <ReferenceLine y={data.monthlyCommitment} stroke="var(--fg-2)" />
                     <Bar dataKey="primary" stackId="g" fill="var(--cat-9)" maxBarSize={24} isAnimationActive={false} />
-                    <Bar dataKey="other" stackId="g" fill="var(--cat-12)" maxBarSize={24} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                    <Bar dataKey="other" stackId="g" fill="var(--cat-12)" maxBarSize={24} isAnimationActive={false} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -113,12 +113,12 @@ export function GivingPage() {
             <CardBody>
               <ul className="flex flex-col">
                 {data.recent.map((gift) => (
-                  <li key={gift.id} className="flex items-center justify-between gap-4 border-t border-border py-2 text-body first:border-t-0">
+                  <li key={gift.id} className="flex items-center justify-between gap-4 py-2 text-body">
                     <span className="text-fg">
                       {gift.payee}
-                      <span className="block text-caption text-fg-3">{formatShortDate(gift.date)}</span>
+                      <span className="block text-caption text-fg-2">{formatShortDate(gift.date)}</span>
                     </span>
-                    <Money cents={gift.amount} tone="plain" />
+                    <Money cents={gift.amount} />
                   </li>
                 ))}
               </ul>

@@ -1,13 +1,14 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 
-export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('rounded-lg border border-border bg-surface shadow-card', className)} {...props} />;
+/** A section of a page. It has no box: space and a heading separate sections, because lines mean certainty. */
+export function Card(props: HTMLAttributes<HTMLDivElement>) {
+  return <div {...props} />;
 }
 
 export function CardHeader({ title, description, actions, className, id }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; className?: string; id?: string }) {
   return (
-    <div className={cn('flex flex-wrap items-start justify-between gap-3 px-4 pt-4 md:px-6 md:pt-6', className)}>
+    <div className={cn('flex flex-wrap items-start justify-between gap-3', className)}>
       <div className="min-w-0">
         <h2 id={id} className="text-emph font-semibold text-fg">
           {title}
@@ -20,5 +21,5 @@ export function CardHeader({ title, description, actions, className, id }: { tit
 }
 
 export function CardBody({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('px-4 pt-4 pb-4 md:px-6 md:pb-6', className)} {...props} />;
+  return <div className={cn('pt-4', className)} {...props} />;
 }

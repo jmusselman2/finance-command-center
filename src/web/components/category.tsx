@@ -54,7 +54,7 @@ const ICONS: Record<string, LucideIcon> = {
 export const ICON_NAMES = Object.keys(ICONS);
 
 export function categoryColor(category: Pick<Category, 'colorIndex'> | undefined): string {
-  if (!category || category.colorIndex === null) return 'var(--fg-3)';
+  if (!category || category.colorIndex === null) return 'var(--fg-2)';
   return `var(--cat-${category.colorIndex})`;
 }
 
@@ -71,26 +71,31 @@ export function useCategoryLookup() {
   }, [query.data, query.isLoading]);
 }
 
-/** Icon chip in the category's color + name. Same color everywhere the category appears. */
+/** Category hues belong to charts that compare categories. Everywhere else the icon is neutral. */
+export function CategoryIconTile({ icon }: { icon: string }) {
+  return (
+    <span className="flex size-6 shrink-0 items-center justify-center text-fg-2">
+      <CategoryIcon icon={icon} />
+    </span>
+  );
+}
+
 export function CategoryChip({ categoryId, className, showName = true }: { categoryId: string | null; className?: string; showName?: boolean }) {
   const { get } = useCategoryLookup();
   const category = get(categoryId);
   if (!category) {
     return (
-      <span className={cn('inline-flex min-w-0 items-center gap-2 text-fg-3', className)}>
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-sm border border-dashed border-border-strong">
-          <Tag className="size-3" aria-hidden />
+      <span className={cn('inline-flex min-w-0 items-center gap-2 text-fg-2', className)}>
+        <span className="flex size-6 shrink-0 items-center justify-center">
+          <CircleDashed className="size-4" aria-hidden />
         </span>
         {showName ? <span className="truncate">Uncategorized</span> : null}
       </span>
     );
   }
-  const color = categoryColor(category);
   return (
     <span className={cn('inline-flex min-w-0 items-center gap-2', className)}>
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-sm" style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)`, color }}>
-        <CategoryIcon icon={category.icon} className="size-4" />
-      </span>
+      <CategoryIconTile icon={category.icon} />
       {showName ? <span className="truncate text-fg">{category.name}</span> : null}
     </span>
   );

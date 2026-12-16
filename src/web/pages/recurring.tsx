@@ -17,22 +17,22 @@ function ItemRow({ item }: { item: RecurringItem }) {
   const { notify } = useToast();
   const decide = useAction((status: 'confirmed' | 'dismissed' | 'detected') => send(`/api/recurring/${encodeURIComponent(item.merchantKey)}/decision`, 'POST', { status }), { onError: (e) => notify('error', e.message) });
   return (
-    <li className="grid grid-cols-1 gap-3 border-t border-border py-4 first:border-t-0 md:grid-cols-[minmax(200px,1.4fr)_1fr_120px_120px_auto] md:items-center md:gap-6">
+    <li className="grid grid-cols-1 gap-3 py-4 md:grid-cols-[minmax(200px,1.4fr)_1fr_120px_120px_auto] md:items-center md:gap-6">
       <div className="flex min-w-0 items-center gap-3">
         <CategoryChip categoryId={item.categoryId} showName={false} />
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2 text-body font-medium text-fg">
             <span className="truncate">{item.displayName}</span>
-            {item.isNew ? <Badge tone="info">New</Badge> : null}
+            {item.isNew ? <Badge>New</Badge> : null}
             {item.priceIncrease ? (
-              <Badge tone="warning">
+              <Badge>
                 <TrendingUp aria-hidden />
                 {formatMoney(item.priceIncrease.from)} → {formatMoney(item.priceIncrease.to)}
               </Badge>
             ) : null}
-            {item.stopped ? <Badge tone="neutral">Stopped</Badge> : null}
+            {item.stopped ? <Badge>Stopped</Badge> : null}
           </p>
-          <p className="text-caption text-fg-3">
+          <p className="text-caption text-fg-2">
             {item.cadenceLabel} · {item.occurrences} charges since {formatShortDate(item.firstDate)}
           </p>
         </div>
@@ -47,19 +47,19 @@ function ItemRow({ item }: { item: RecurringItem }) {
               : `Last charged ${formatShortDate(item.lastDate)}. No data since`}
       </div>
       <div className="flex justify-between md:block md:text-right">
-        <span className="text-caption text-fg-3 md:hidden">Per charge</span>
+        <span className="text-caption text-fg-2 md:hidden">Per charge</span>
         {item.cadence === 'usage' ? (
           <span className="text-body tabular text-fg">
             {formatMoney(item.amountMin)}–{formatMoney(item.amountMax)}
           </span>
         ) : (
-          <Money cents={item.lastAmount} tone="plain" className="text-body" />
+          <Money cents={item.lastAmount} className="text-body" />
         )}
       </div>
       <div className="flex justify-between md:block md:text-right">
-        <span className="text-caption text-fg-3 md:hidden">Per year</span>
+        <span className="text-caption text-fg-2 md:hidden">Per year</span>
         <span>
-          <Money cents={item.annualized} tone="plain" className={cn('text-body', item.stopped ? 'text-fg-3' : 'font-medium text-fg')} />
+          <Money cents={item.annualized} className={cn('text-body', item.stopped ? 'text-fg-2' : 'font-medium text-fg')} />
           {item.annualizedSince ? <span className="block text-caption text-fg-2">since {formatShortDate(item.annualizedSince)} only</span> : null}
         </span>
       </div>
@@ -123,10 +123,10 @@ export function RecurringPage() {
         title="Recurring"
         description="Detected from your history: same merchant, amount within ±10%, regular cadence. Confirm what’s real."
         actions={
-          data ? (
-            <div className="text-right">
-              <p className="text-caption text-fg-3">Confirmed, per year</p>
-              <Money cents={data.annualizedConfirmed} tone="plain" className="text-section font-semibold text-fg" />
+          data && data.items.length > 0 ? (
+            <div className="md:text-right">
+              <p className="text-caption text-fg-2">Confirmed, per year</p>
+              <Money cents={data.annualizedConfirmed} className="text-section font-semibold text-fg" />
             </div>
           ) : null
         }
@@ -142,8 +142,8 @@ export function RecurringPage() {
           <EmptyState icon={Repeat} title="No recurring charges detected yet" body="Detection needs at least two charges from the same merchant at a regular cadence. Check back after a few months of history." />
         </Card>
       ) : (
-        <div className="flex flex-col gap-6">
-          {historyLimit(data.historyDays) ? <p className="rounded-md border border-border bg-info-soft px-4 py-3 text-body text-fg">{historyLimit(data.historyDays)}</p> : null}
+        <div className="flex flex-col gap-12">
+          {historyLimit(data.historyDays) ? <p className="bg-hover px-4 py-3 text-body text-fg">{historyLimit(data.historyDays)}</p> : null}
           <Section title="Needs review" description={`${review.length} detected item${review.length === 1 ? '' : 's'}`} items={review} />
           <Section title="Confirmed" description={`Annualized ${formatMoney(data.annualizedConfirmed)}. Usage-based and on/off items use the last 12 months of actual charges.`} items={confirmed} />
           <Section title="Dismissed" description="Not counted in totals" items={dismissed} />

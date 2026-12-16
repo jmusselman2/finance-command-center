@@ -68,3 +68,19 @@ Accounts and Settings (both themes, both widths) and on the empty-database set. 
 
 Known limitation: chart axis ticks in very narrow viewports skip some month labels by design
 (Recharts `minTickGap`), never overlapping.
+
+## Survey chart port · December 16, 2026
+
+The port retains the two design passes from December 14. The earlier reserve examples used a different calculation. The current server reports the emergency gap separately. The held list now reflects only bills and planned set-asides.
+
+| Check | Result |
+| --- | --- |
+| Light and dark, 1440 × 900 and 390 × 844 | Reviewed the demo and empty route matrices as contact sheets, with closer inspection of Overview and the synthetic JSON preview. This checks presentation in Chromium. It does not replace owner review. |
+| Overview density | The demo safe share is 91.41%. The regions stack under the scale bar and the attention list requires scrolling. The owner approved scrolling to preserve the content. Six ranked items precede expansion. |
+| Certainty and dates | The key distinguishes marks without relying on color. The old-cash example displays its date and missing-spending caveat. Balance ranges and account counts remain beside changes. Unknowns use words and hatching. |
+| Grayscale | Checked both desktop themes. The tints are similar in brightness, but a gap, labels, amount marks and signs distinguish the regions. |
+| Extra captures | Seven Overview states at both widths in both themes cover older cash, partial coverage, irregular flags, a shortfall, unknown cash, stale cash and a small share. A long account name and an in-memory JSON preview complete the 142 cases. |
+| Corrective pass | Six new dark captures originally used the light theme. Set the theme before navigation, assert it on the document, and return to the top after expanding attention items. Recheck background pixels independently. |
+| Accessibility | All 28 page and theme combinations passed the serious and critical axe threshold. Touch, keyboard and timeline interactions also have browser coverage. |
+
+The capture suite checks browser errors and warnings and exercises overflow, but does not compare against stored image baselines. Visual acceptance is a separate owner decision.

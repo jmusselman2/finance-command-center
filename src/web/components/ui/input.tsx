@@ -2,7 +2,7 @@ import { forwardRef, type InputHTMLAttributes, type ReactNode, type TextareaHTML
 import { cn } from '../../lib/cn';
 
 const fieldClasses =
-  'w-full rounded-md border border-border bg-surface px-3 text-body text-fg transition-ui placeholder:text-fg-3 hover:border-border-strong focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:opacity-60 aria-[invalid=true]:border-negative';
+  'w-full rounded-sm border border-border-strong bg-surface px-3 text-body text-fg transition-ui placeholder:text-fg-2 hover:border-accent disabled:opacity-60 aria-[invalid=true]:border-flag';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(({ className, ...props }, ref) => (
   <input ref={ref} className={cn(fieldClasses, 'h-9', className)} {...props} />
@@ -22,11 +22,11 @@ export function Field({ label, htmlFor, error, hint, children, className }: { la
       </label>
       {children}
       {error ? (
-        <p className="text-caption text-negative" role="alert">
+        <p className="text-caption text-flag" role="alert">
           {error}
         </p>
       ) : hint ? (
-        <p className="text-caption text-fg-3">{hint}</p>
+        <p className="text-caption text-fg-2">{hint}</p>
       ) : null}
     </div>
   );
@@ -37,7 +37,7 @@ export function FormSection({ title, description, children }: { title: string; d
     <fieldset className="flex flex-col gap-4">
       <legend className="mb-4 text-body font-semibold text-fg">
         {title}
-        {description ? <span className="mt-1 block text-caption font-normal text-fg-3">{description}</span> : null}
+        {description ? <span className="mt-1 block text-caption font-normal text-fg-2">{description}</span> : null}
       </legend>
       {children}
     </fieldset>
